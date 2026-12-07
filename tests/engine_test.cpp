@@ -105,7 +105,7 @@ int main (int argc, char** argv)
     }
     // il punch resta in piedi anche al massimo: i primi 15 ms di ogni colpo somigliano all'originale
     {
-        rust::Params p; p.rust = 1.0f; render (e, p, loop, L, R);
+        rust::Params p; p.rust = 1.0f; p.subLockHz = 0; render (e, p, loop, L, R);
         double worst = 1;
         for (size_t b = 4; b < loop.onsets.size(); ++b)
         {
@@ -123,13 +123,54 @@ int main (int argc, char** argv)
     }
     // Age: parte pulito e arrugginisce lungo 4 battute
     {
-        rust::Params p; p.age = 1.0f; p.ageBars = 4; render (e, p, loop, L, R);
+        rust::Params p; p.age = 1.0f; p.ageBars = 4; p.subLockHz = 0; render (e, p, loop, L, R);
         writeWav (dir + "/age_4bars.wav", L, R);
         const double d0 = maxDiff (L, loop.L, 0, (size_t) (0.2 * bar)), d3 = maxDiff (L, loop.L, (size_t) (3.5 * bar), (size_t) (3.95 * bar));
         std::printf ("     Age: differenza inizio %.3f, fine %.3f\n", d0, d3);
         check (d0 < 0.05 && d3 > 0.2, "Age: parte pulito e arrugginisce battuta dopo battuta");
         p.ppqValid = false; render (e, p, loop, L, R, 512, false);
         check (maxDiff (L, loop.L, 0, L.size()) == 0.0, "Age a trasporto fermo non fa niente (Rust 0)");
+    }
+    // Sub Lock: sotto 90 Hz il kick resta in fase e mono anche al massimo
+    {
+        auto lowpass = [] (const std::vector<float>& v) { std::vector<double> o (v.size()); dsp::Biquad a, b; a.setLP (SR, 60, 0.7071); b.setLP (SR, 60, 0.7071);
+                                                          for (size_t i = 0; i < v.size(); ++i) o[i] = b.run (a.run (v[i])); return o; };
+        for (float hz : { 90.0f, 0.0f })
+        {
+            rust::Params p; p.rust = 1.0f; p.subLockHz = hz; render (e, p, loop, L, R);
+            // riferimento: il kick originale passato nel crossover senza ruggine (LP + HP, stessa rotazione di fase)
+            std::vector<float> ap (loop.L.size());
+            { dsp::Biquad l1, l2, h1, h2; l1.setLP (SR, 90, 0.70710678); l2.setLP (SR, 90, 0.70710678); h1.setHP (SR, 90, 0.70710678); h2.setHP (SR, 90, 0.70710678);
+              for (size_t i = 0; i < ap.size(); ++i) ap[i] = (float) (l2.run (l1.run (loop.L[i])) + h2.run (h1.run (loop.L[i]))); }
+            const auto a = lowpass (hz > 0 ? ap : loop.L), bl = lowpass (L), br = lowpass (R);
+            double sxy = 0, sxx = 0, syy = 0, side = 0, mid = 0;
+            for (size_t i = (size_t) (2 * bar); i < L.size(); ++i) { sxy += a[i] * bl[i]; sxx += a[i] * a[i]; syy += bl[i] * bl[i]; side += (bl[i] - br[i]) * (bl[i] - br[i]); mid += (bl[i] + br[i]) * (bl[i] + br[i]); }
+            const double corr = sxy / std::sqrt (sxx * syy), lvl = 10 * std::log10 (syy / sxx), sideDb = 10 * std::log10 (side / mid + 1e-20);
+            std::printf ("     Sub Lock %s: sotto 60 Hz livello %+.1f dB, correlazione %.3f, stereo %.0f dB\n", hz > 0 ? "90 Hz" : "off  ", lvl, corr, sideDb);
+            if (hz > 0) check (corr > 0.97 && std::abs (lvl) < 1.0 && sideDb < -30, "Sub Lock: a Rust 100% il sub resta uguale, in fase e mono");
+        }
+    }
+    // ogni modulo da solo: suona, niente NaN, volume stabile
+    {
+        static const char* nm[] = { "oxidation", "corrosion", "crumble", "hollow", "fold", "bite", "rattle" };
+        for (int m = 0; m < rust::kMods; ++m)
+        {
+            rust::Params p; p.rust = 0.8f; p.on.fill (false); p.on[(size_t) m] = true;
+            render (e, p, loop, L, R);
+            writeWav (dir + "/modulo_" + nm[m] + ".wav", L, R);
+            bool fin = true; double pk = 0;
+            for (size_t i = 0; i < L.size(); ++i) { fin &= std::isfinite (L[i]) && std::isfinite (R[i]); pk = std::max (pk, (double) std::abs (L[i])); }
+            const double db = 20 * std::log10 (rms (L, (size_t) (2 * bar), L.size()) / rms (loop.L, (size_t) (2 * bar), L.size()));
+            const double ch = maxDiff (L, loop.L, (size_t) (2 * bar), L.size());
+            std::printf ("     %-9s volume %+.1f dB, picco %.2f, cambiamento %.2f\n", nm[m], db, pk, ch);
+            check (fin && pk < 1.5 && std::abs (db) < 3.0 && ch > 0.02, std::string ("modulo ") + nm[m] + ": suona, volume stabile");
+        }
+        rust::Params p; p.rust = 0.9f; p.on.fill (true); render (e, p, loop, L, R);
+        writeWav (dir + "/catena_completa.wav", L, R);
+        const double db = 20 * std::log10 (rms (L, (size_t) (2 * bar), L.size()) / rms (loop.L, (size_t) (2 * bar), L.size()));
+        check (std::abs (db) < 3.0, "catena completa: volume stabile");
+        p.on.fill (false); render (e, p, loop, L, R);
+        check (maxDiff (L, loop.L, 0, L.size()) == 0.0, "tutti i moduli spenti: il suono passa identico");
     }
     // blocchi diversi, mono
     {
@@ -143,7 +184,7 @@ int main (int argc, char** argv)
         bool ok = true; double pk = 0;
         for (int round = 0; round < 30; ++round)
         {
-            rust::Params p; p.rust = U (rng); p.age = U (rng); p.ageBars = 1 + (int) (U (rng) * 64); p.mix = U (rng); p.outDb = -12 + 24 * U (rng); p.keyHz = 30 + 900 * U (rng);
+            rust::Params p; p.rust = U (rng); p.age = U (rng); p.ageBars = 1 + (int) (U (rng) * 64); p.mix = U (rng); p.outDb = -12 + 24 * U (rng); p.keyHz = 30 + 900 * U (rng); p.subLockHz = U (rng) < 0.3 ? 0.0f : 60.0f + 60.0f * U (rng); for (auto& o : p.on) o = U (rng) < 0.6f; for (auto& a : p.amt) a = U (rng);
             std::vector<float> A ((size_t) SR * 2), B ((size_t) SR * 2);
             for (size_t i = 0; i < A.size(); ++i) { A[i] = (U (rng) - 0.5f) * (round % 4 == 0 ? 8.0f : 1.0f); B[i] = A[i]; }
             if (round % 5 == 0) { A[500] = NAN; A[900] = INFINITY; }

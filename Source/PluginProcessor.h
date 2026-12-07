@@ -48,6 +48,8 @@ public:
 private:
     std::atomic<float>* pRust = nullptr; std::atomic<float>* pAge = nullptr; std::atomic<float>* pAgeBars = nullptr;
     std::atomic<float>* pKey = nullptr;  std::atomic<float>* pMix = nullptr; std::atomic<float>* pOut = nullptr;
+    std::atomic<float>* pSub = nullptr;
+    std::array<std::atomic<float>*, rust::kMods> pOn {}, pAmt {};
     rust::Engine engine;
     double lastBpm = 140.0;
     std::atomic<int> presetIndex { 0 };

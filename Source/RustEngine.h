@@ -18,8 +18,14 @@ namespace rust
 {
 using namespace dsp;
 
+// moduli della catena: ognuno si accende/spegne e ha la sua quantità; la manopola Rust li guida tutti
+enum Mod : int { Oxidation = 0, Corrosion, Crumble, Hollow, Fold, Bite, Rattle, kMods };
+
 struct Params
 {
+    std::array<bool, kMods>  on  { true, true, true, false, false, false, false };
+    std::array<float, kMods> amt { 1, 1, 1, 1, 1, 1, 1 };
+    float  subLockHz  = 90.0f;    // sotto questa frequenza il kick resta pulito, in fase e mono (0 = off)
     float  rust       = 0.0f;     // 0..1
     float  age        = 0.0f;     // 0..1: quanta ruggine in più arriva da sola lungo ageBars
     int    ageBars    = 16;
@@ -60,7 +66,7 @@ public:
         sinceHit = 1 << 30; pending = -1; pendingMax = 0; hitRef = 0; hits = 0;
         frag = Frag {}; hitVar = HitVar {};
         mixSm = p.mix; outSm = dbToGain (p.outDb);
-        lastKey = -1;
+        lastKey = -1; lastSub = -1; ratPh = 0; pkRest = pkFull = 0; apMix = 0;
         snapPos = -1;
         fresh = true; pkIn = pkOut = 0;
     }
@@ -87,7 +93,17 @@ public:
         const double hitRefDecay = std::exp (-1.0 / (sr * 3.0));
         const double punchS = 0.022 * sr;
         const double pkRel = std::exp (-1.0 / (sr * 0.4));
+        const double apSm = std::exp (-1.0 / (sr * 0.003));
         if (p.keyHz != lastKey) { lastKey = p.keyHz; setResonator (p.keyHz); }
+        if (p.subLockHz != lastSub)
+        {
+            lastSub = p.subLockHz;
+            if (lastSub > 0) for (auto& ch : chs)
+            {
+                ch.sub1.setLP (sr, lastSub, 0.70710678); ch.sub2.setLP (sr, lastSub, 0.70710678);
+                ch.hp1.setHP (sr, lastSub, 0.70710678);  ch.hp2.setHP (sr, lastSub, 0.70710678);
+            }
+        }
 
         for (int i = 0; i < n; ++i)
         {
@@ -104,7 +120,6 @@ public:
             mixSm = p.mix + sm20 * (mixSm - p.mix);
             outSm = outT + sm20 * (outSm - outT);
             const double r = rSm;
-            const double o = smoothstep (0.0, 0.35, r), co = smoothstep (0.28, 0.68, r), k = smoothstep (0.6, 1.0, r);
 
             // ---- ingresso e rilevamento dei colpi (per proteggere il punch e cambiare la ruggine a ogni colpo)
             double x[kMaxCh] {}, mono = 0, peak = 0;
@@ -130,11 +145,15 @@ public:
             hitRef *= hitRefDecay;
             const double guard = smoothstep (0.6 * punchS, punchS, (double) sinceHit);
 
-            // ---- frammenti (condivisi tra i canali, così lo stereo resta compatto)
+
+            // pesi dei moduli: dove entra ciascuno lungo la manopola × acceso/spento × quantità
+            auto W = [&] (Mod m, double lo, double hi) { return p.on[(size_t) m] ? smoothstep (lo, hi, r) * p.amt[(size_t) m] : 0.0; };
+            const double o = W (Oxidation, 0.0, 0.35), co = W (Corrosion, 0.28, 0.68), k = W (Crumble, 0.6, 1.0);
+            const double wHol = W (Hollow, 0.05, 0.6), wFold = W (Fold, 0.15, 0.8), wBite = W (Bite, 0.35, 1.0), wRat = W (Rattle, 0.25, 0.9);
             if (k > 0.001) stepFrag (k, sinceHit < punchS);
             else frag = Frag {};
+            const bool active = r > 1.0e-5 && (o + co + k + wHol + wFold + wBite + wRat) > 1.0e-6;
 
-            const bool active = r > 1.0e-5;
             // coefficienti calcolati una volta per campione (non per canale)
             double oxG = 1, oxB = 0, oxNorm = 1, oxLg = 1, coG = 1, coB = 0, coNorm = 1, tB = 0, tCo = 0;
             if (active && o > 0)
@@ -146,29 +165,77 @@ public:
             {
                 coG = dbToGain (co * 13.0 * hitVar.drive); coB = 0.08 * co * hitVar.bias; coNorm = std::pow (coG, -0.75); tCo = std::tanh (coB);
             }
-            double outPk = 0, inPk = 0;
+            const double holFb = 0.55 + 0.38 * std::min (1.0, wHol), foldA = 1.0 + 5.0 * wFold * hitVar.drive;
+            double rattlePulse = 0;
+            if (active && wRat > 0)
+            {
+                ratPh += hitVar.rattleHz * (0.9 + 0.2 * rnd01()) / sr;
+                if (ratPh >= 1.0) ratPh -= 1.0;
+                rattlePulse = (ratPh < 0.12 ? 1.0 : -0.136) + 0.6 * (rnd01() - 0.5);
+            }
+
+            // ---- Sub Lock: crossover Linkwitz-Riley 24 dB/ott. La ruggine lavora solo sulla banda alta, il sub
+            // (passa basso) torna intatto e mono. Le due bande sommate ridanno il kick con la stessa ampiezza
+            // (solo una rotazione di fase nel crossover, la stessa usata anche per il dry del Mix: niente filtri a pettine).
+            const bool subOn = active && lastSub > 0;
+            double sub[kMaxCh] {}, hi[kMaxCh] {}, rest[kMaxCh] {}, subMono = 0;
+            for (int ch = 0; ch < c; ++ch)
+            {
+                auto& cs = chs[ch];
+                sub[ch] = cs.sub2.run (cs.sub1.run (x[ch]));   // i filtri girano sempre: niente salti quando si accende
+                hi[ch] = cs.hp2.run (cs.hp1.run (x[ch]));
+                rest[ch] = subOn ? hi[ch] : x[ch];
+                subMono += sub[ch];
+            }
+            subMono /= c;
+
+            double restPk = 0;
             for (int ch = 0; ch < c; ++ch)
             {
                 auto& s_ = chs[ch];
-                double s = x[ch];
+                double s = rest[ch];
+                restPk = std::max (restPk, std::abs (s));
                 if (active)
                 {
-                    // 1. OSSIDAZIONE
+                    // OSSIDAZIONE
                     if (o > 0)
                     {
                         const double sat = (s_.oxSat.run (s * oxG + oxB) - tB) * oxNorm;
                         const double ox = s_.oxLp.run (sat, oxLg, 0.8);
                         s += o * (ox - s);
                     }
-                    // 2. CORROSIONE
+                    // HOLLOW: un tubo arrugginito, pettine accordato sulla Key (un'ottava sopra), con smorzamento nel giro
+                    if (wHol > 0)
+                    {
+                        const double rd = s_.combRead (combDelay);
+                        s_.combLp += 0.45 * (rd - s_.combLp);
+                        const double v = s + holFb * s_.combLp;
+                        s_.combWrite (v);
+                        s += std::min (1.0, wHol) * (v * (1.0 - holFb) * 1.8 - s) * 0.8;
+                    }
+                    else s_.combWrite (s);
+                    // FOLD: lamiera piegata, wavefolder a seno (con anti-aliasing)
+                    if (wFold > 0)
+                    {
+                        const double fx = s_.fold.run (s, foldA) * 0.8;
+                        s += std::min (1.0, wFold) * (fx - s);
+                    }
+                    // BITE: raddrizzatore, aggiunge l'ottava sopra e morde
+                    if (wBite > 0)
+                    {
+                        const double rect = s_.rect.run (s);
+                        s_.biteDc += biteDcC * (rect - s_.biteDc);
+                        const double bt = s_.biteSat.run ((0.45 * s + 1.25 * (rect - s_.biteDc)) * 1.6) / 1.4;
+                        s += std::min (1.0, wBite) * (bt - s);
+                    }
+                    // CORROSIONE
                     if (co > 0)
                     {
-                        // micro-buchi: la forma d'onda si bucherella, in modo diverso su ogni canale e a ogni colpo
                         if (s_.holeLeft <= 0 && rnd01() < hitVar.holeRate * co / sr)
                         {
                             s_.holeLen = std::max (4.0, (0.15 + 1.25 * rnd01()) * 0.001 * sr);
                             s_.holeLeft = s_.holeLen;
-                            s_.holeDepth = (0.45 + 0.55 * rnd01()) * co;
+                            s_.holeDepth = (0.45 + 0.55 * rnd01()) * std::min (1.0, co);
                         }
                         if (s_.holeLeft > 0)
                         {
@@ -176,36 +243,43 @@ public:
                             s *= 1.0 - s_.holeDepth * sh * sh;
                             s_.holeLeft -= 1.0;
                         }
-                        // distorsione ruvida: metà morbida, metà dura, leggermente asimmetrica
                         const double rough = (0.55 * (s_.coSat.run (s * coG + coB) - tCo) + 0.45 * s_.coClip.run (s * coG * 0.8)) * coNorm;
-                        s += co * (rough - s);
-                        // grana: le alte del segnale moltiplicate per rumore, quindi respira col colpo
+                        s += std::min (1.0, co) * (rough - s);
                         s_.gritLp += gritC * (s - s_.gritLp);
                         const double hp = s - s_.gritLp;
                         const double nz = rnd01() - 0.5;
                         s_.nzLp += 0.55 * (nz - s_.nzLp);
                         s += hp * s_.nzLp * co * 1.1;
                     }
+                    // RATTLE: un bullone allentato che sfrigola solo sui picchi del colpo
+                    if (wRat > 0)
+                    {
+                        const double excess = std::max (0.0, std::abs (s) - 0.5 * pkRest);
+                        double rt = excess * rattlePulse * 1.6;
+                        s_.ratHp1 += ratHpC * (rt - s_.ratHp1); rt -= s_.ratHp1;
+                        s_.ratHp2 += ratHpC * (rt - s_.ratHp2); rt -= s_.ratHp2;
+                        rt = s_.ratLp.run (rt, ratLg, 1.0);
+                        s += wRat * rt;
+                    }
                     ring[(size_t) ch][(size_t) (now & mask)] = (float) s;
-                    // 3. SGRETOLAMENTO (solo dopo il punch)
+                    // SGRETOLAMENTO (solo dopo il punch)
                     if (k > 0.001)
                     {
                         double fr = readFrag (ch);
-                        // bitcrush che cambia a ogni colpo
                         if (--s_.holdCount <= 0)
                         {
-                            s_.holdCount = 1 + (int) (k * hitVar.hold * 9.0);
-                            const double bits = 16.0 - k * hitVar.bits * 9.0, q = std::pow (2.0, bits - 1.0);
+                            s_.holdCount = 1 + (int) (std::min (1.0, k) * hitVar.hold * 9.0);
+                            const double bits = 16.0 - std::min (1.0, k) * hitVar.bits * 9.0, q = std::pow (2.0, bits - 1.0);
                             s_.held = std::round (fr * q) / q;
                         }
-                        fr += k * 0.85 * (s_.held - fr);
-                        s += k * guard * (fr - s);
+                        fr += std::min (1.0, k) * 0.85 * (s_.held - fr);
+                        s += std::min (1.0, k) * guard * (fr - s);
                     }
-                    // risonanza: la lamiera accordata sulla Key, eccitata dal colpo, cresce con la ruggine
+                    // la lamiera accordata sotto il colpo (parte dell'Ossidazione)
                     if (o > 0)
                     {
-                        s_.resHp += resHpC * (x[ch] - s_.resHp);
-                        const double ex = (x[ch] - s_.resHp) * o;
+                        s_.resHp += resHpC * (rest[ch] - s_.resHp);
+                        const double ex = (rest[ch] - s_.resHp) * o;
                         double sum = 0;
                         for (int m = 0; m < kModes; ++m)
                         {
@@ -215,26 +289,43 @@ public:
                         s += s_.resSat.run (sum * 140.0) * (0.06 + 0.1 * co) * o;
                     }
                 }
-                else { ring[(size_t) ch][(size_t) (now & mask)] = (float) s; }
+                else { ring[(size_t) ch][(size_t) (now & mask)] = (float) s; s_.combWrite (s); }
                 wet[ch] = s;
             }
+            pkRest = std::max (restPk, pkRest * pkRel);
 
-            // ---- volume stabile: il bagnato segue il livello del dry (lento, per non pompare)
-            // stessa energia del dry, ma senza far crescere i picchi oltre quelli del kick originale
-            double inE = 0, outE = 0, inP = 0, outP = 0;
-            for (int ch = 0; ch < c; ++ch) { inE += x[ch] * x[ch]; outE += wet[ch] * wet[ch]; inP = std::max (inP, std::abs (x[ch])); outP = std::max (outP, std::abs (wet[ch])); }
-            rmsIn += cRms * (inE - rmsIn);
-            rmsOut += cRms * (outE - rmsOut);
-            pkIn = std::max (inP, pkIn * pkRel); pkOut = std::max (outP, pkOut * pkRel);
-            const double byRms = std::sqrt ((rmsIn + 1.0e-10) / (rmsOut + 1.0e-10)), byPeak = 1.1 * (pkIn + 1.0e-6) / (pkOut + 1.0e-6);
-            const double want = active ? std::clamp (std::min (byRms, byPeak), 0.35, 2.8) : 1.0;
-            gainSm += cGain * (want - gainSm);
-            const double gNow = active ? gainSm : 1.0;
+            // ---- volume stabile: la parte arrugginita segue energia e picchi della banda che arrugginisce (lento: niente pompaggio)
+            double inE = 0, outE = 0, inP = 0, outP = 0, fullP = 0;
             for (int ch = 0; ch < c; ++ch)
             {
-                // tetto morbido: la ruggine non supera di molto i picchi del kick originale
-                const double w = active ? softCeil (wet[ch] * gNow, std::max (0.05, pkIn * 1.12)) : wet[ch];
-                const double fin = (x[ch] + mixSm * (w - x[ch])) * outSm;
+                inE += rest[ch] * rest[ch]; outE += wet[ch] * wet[ch];
+                inP = std::max (inP, std::abs (rest[ch])); outP = std::max (outP, std::abs (wet[ch])); fullP = std::max (fullP, std::abs (x[ch]));
+            }
+            pkIn = std::max (inP, pkIn * pkRel); pkFull = std::max (fullP, pkFull * pkRel);
+            if (active)
+            {
+                rmsIn += cRms * (inE - rmsIn); rmsOut += cRms * (outE - rmsOut); pkOut = std::max (outP, pkOut * pkRel);
+                const double want = std::clamp (std::min (std::sqrt ((rmsIn + 1.0e-10) / (rmsOut + 1.0e-10)), 1.1 * (pkIn + 1.0e-6) / (pkOut + 1.0e-6)), 0.3, 2.8);
+                gainSm += cGain * (want - gainSm);
+            }
+            // il percorso "a bande" entra e esce con una dissolvenza di 10 ms quando la ruggine parte da 0 o ci torna
+            const double apT = active ? 1.0 : 0.0;
+            apMix = apT + apSm * (apMix - apT);
+            if (! active && apMix < 1.0e-5) { apMix = 0; rmsIn = rmsOut = 0; pkOut = 0; gainSm = 1; }
+            double outPk = 0, inPk = 0;
+            for (int ch = 0; ch < c; ++ch)
+            {
+                double fin = x[ch];
+                if (apMix > 0)
+                {
+                    const double dryAp = subOn ? sub[ch] + hi[ch] : x[ch];
+                    double w = softCeil (wet[ch] * gainSm, std::max (0.02, pkIn * 1.12), 0.75);   // la ruggine non supera i suoi picchi
+                    if (subOn) w += subMono;                                                       // sub intatto e mono
+                    w = softCeil (w, std::max (0.02, pkFull * 1.25), 0.9);                         // tetto sul totale, solo sui picchi
+                    const double band = dryAp + mixSm * (w - dryAp);
+                    fin = x[ch] + apMix * (band - x[ch]);
+                }
+                fin *= outSm;
                 io[ch][i] = (float) fin;
                 outPk = std::max (outPk, std::abs (fin));
                 inPk = std::max (inPk, std::abs (x[ch]));
@@ -267,9 +358,51 @@ private:
         double holeLeft = 0, holeLen = 1, holeDepth = 0;
         int holdCount = 0;
         double held = 0;
+        // Sub Lock
+        Biquad sub1, sub2, hp1, hp2;
+        // Hollow: linea del pettine
+        std::array<float, 4096> comb {};
+        int combW = 0;
+        double combLp = 0;
+        double combRead (double d) const noexcept
+        {
+            const double pos = (double) combW - d;
+            const int i0 = (int) std::floor (pos);
+            const double f = pos - i0;
+            const float a = comb[(size_t) (i0 & 4095)], b = comb[(size_t) ((i0 + 1) & 4095)];
+            return a + f * (b - a);
+        }
+        void combWrite (double v) noexcept { comb[(size_t) (combW & 4095)] = (float) v; ++combW; }
+        // Fold, Bite, Rattle
+        struct SinFold   // wavefolder a seno con ADAA: y = sin(a x)
+        {
+            double x1 = 0;
+            double run (double x, double a) noexcept
+            {
+                const double d = x - x1;
+                double y = std::abs (d) < 1.0e-6 ? std::sin (a * 0.5 * (x + x1)) : (std::cos (a * x1) - std::cos (a * x)) / (a * d);
+                x1 = x;
+                return y;
+            }
+        } fold;
+        struct Rect      // |x| con ADAA
+        {
+            double x1 = 0;
+            static double F (double x) noexcept { return 0.5 * x * std::abs (x); }
+            double run (double x) noexcept
+            {
+                const double d = x - x1;
+                const double y = std::abs (d) < 1.0e-6 ? std::abs (0.5 * (x + x1)) : (F (x) - F (x1)) / d;
+                x1 = x;
+                return y;
+            }
+        } rect;
+        TanhAA biteSat;
+        double biteDc = 0, ratHp1 = 0, ratHp2 = 0;
+        Svf ratLp;
     };
     // variazioni di ogni colpo: nessun colpo arrugginisce uguale
-    struct HitVar { double drive = 1, bias = 1, tone = 1, holeRate = 180, hold = 0.6, bits = 0.7, fragBias = 0; };
+    struct HitVar { double drive = 1, bias = 1, tone = 1, holeRate = 180, hold = 0.6, bits = 0.7, fragBias = 0, rattleHz = 420; };
     struct Frag
     {
         double left = 0, lag = 0, rate = 1, amp = 1, ampT = 1;
@@ -291,14 +424,15 @@ private:
         hitVar.hold = vary (0.2, 1.0);
         hitVar.bits = vary (0.4, 1.0);
         hitVar.fragBias = vary (-0.15, 0.15);
+        hitVar.rattleHz = vary (280.0, 650.0);
         // il punch torna pulito: il frammento in corso si chiude subito
         startFragPass();
         snapPos = 0;
     }
 
-    static double softCeil (double y, double c) noexcept
+    static double softCeil (double y, double c, double knee) noexcept
     {
-        const double a = std::abs (y), t = 0.75 * c;
+        const double a = std::abs (y), t = knee * c;
         if (a <= t) return y;
         const double out = t + (c - t) * std::tanh ((a - t) / (c - t));
         return y < 0 ? -out : out;
@@ -372,6 +506,10 @@ private:
                 resK[ch][m] = std::max (6.9078 / (kPi * t60) / f, 0.0008);
             }
         resHpC = 1.0 - std::exp (-2.0 * kPi * 300.0 / sr);
+        combDelay = std::clamp (sr / (keyHz * 2.0), 8.0, 4000.0);
+        biteDcC = 1.0 - std::exp (-2.0 * kPi * 30.0 / sr);
+        ratHpC = 1.0 - std::exp (-2.0 * kPi * 1200.0 / sr);
+        ratLg = Svf::gFor (sr, 6000.0);
         gritC = 1.0 - std::exp (-2.0 * kPi * 900.0 / sr);
     }
 
@@ -397,7 +535,9 @@ private:
     std::array<Channel, kMaxCh> chs;
     double wet[kMaxCh] {};
     double resG[kMaxCh][kModes] {}, resK[kMaxCh][kModes] {}, resHpC = 0.04, gritC = 0.1;
-    float lastKey = -1;
+    float lastKey = -1, lastSub = -1;
+    double apMix = 0;
+    double combDelay = 200, biteDcC = 0.004, ratHpC = 0.15, ratLg = 0.4, ratPh = 0, pkRest = 0, pkFull = 0;
     HitDetector det;
     int sinceHit = 1 << 30, pending = -1;
     double pendingMax = 0, hitRef = 0, env = 0;

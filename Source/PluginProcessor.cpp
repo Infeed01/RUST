@@ -6,6 +6,10 @@
 using namespace juce;
 
 static const int kAgeBars[] = { 4, 8, 16, 32, 64 };
+static const float kSubHz[] = { 0.0f, 60.0f, 90.0f, 120.0f };
+// moduli della catena, nello stesso ordine di rust::Mod
+static const char* const kModIds[] = { "ox", "co", "cr", "hollow", "fold", "bite", "rattle" };
+static const char* const kModNames[] = { "Oxidation", "Corrosion", "Crumble", "Hollow", "Fold", "Bite", "Rattle" };
 
 AudioProcessorValueTreeState::ParameterLayout RustProcessor::createLayout()
 {
@@ -19,6 +23,12 @@ AudioProcessorValueTreeState::ParameterLayout RustProcessor::createLayout()
     p.push_back (std::make_unique<F> (ParameterID { "age", 1 }, "Age", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, pct));
     p.push_back (std::make_unique<C> (ParameterID { "ageBars", 1 }, "Age Length", StringArray { "4 Bars", "8 Bars", "16 Bars", "32 Bars", "64 Bars" }, 2));
     p.push_back (std::make_unique<C> (ParameterID { "key", 1 }, "Key", StringArray { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 5));
+    p.push_back (std::make_unique<C> (ParameterID { "subLock", 1 }, "Sub Lock", StringArray { "Off", "60 Hz", "90 Hz", "120 Hz" }, 2));
+    for (int m = 0; m < rust::kMods; ++m)
+    {
+        p.push_back (std::make_unique<AudioParameterBool> (ParameterID { String ("on_") + kModIds[m], 1 }, String (kModNames[m]) + " On", m < 3));
+        p.push_back (std::make_unique<F> (ParameterID { String ("amt_") + kModIds[m], 1 }, String (kModNames[m]) + " Amount", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pct));
+    }
     p.push_back (std::make_unique<F> (ParameterID { "mix", 1 }, "Mix", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pct));
     p.push_back (std::make_unique<F> (ParameterID { "output", 1 }, "Output", NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f, db));
     return { p.begin(), p.end() };
@@ -31,6 +41,12 @@ RustProcessor::RustProcessor()
 {
     pRust = apvts.getRawParameterValue ("rust"); pAge = apvts.getRawParameterValue ("age"); pAgeBars = apvts.getRawParameterValue ("ageBars");
     pKey = apvts.getRawParameterValue ("key");   pMix = apvts.getRawParameterValue ("mix"); pOut = apvts.getRawParameterValue ("output");
+    pSub = apvts.getRawParameterValue ("subLock");
+    for (int m = 0; m < rust::kMods; ++m)
+    {
+        pOn[(size_t) m] = apvts.getRawParameterValue (String ("on_") + kModIds[m]);
+        pAmt[(size_t) m] = apvts.getRawParameterValue (String ("amt_") + kModIds[m]);
+    }
 }
 
 bool RustProcessor::isBusesLayoutSupported (const BusesLayout& l) const
@@ -67,6 +83,8 @@ void RustProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
     p.ppqValid = ppqValid;
     p.ppqAtBlock = ppq;
     p.keyHz = (float) (130.8128 * std::pow (2.0, (int) pKey->load() / 12.0));   // ottava 3 (F = 174.6 Hz), come BOUNCE
+    p.subLockHz = kSubHz[jlimit (0, 3, (int) pSub->load())];
+    for (int m = 0; m < rust::kMods; ++m) { p.on[(size_t) m] = pOn[(size_t) m]->load() > 0.5f; p.amt[(size_t) m] = pAmt[(size_t) m]->load() * 0.01f; }
     p.mix = pMix->load() * 0.01f;
     p.outDb = pOut->load();
     engine.setParams (p);
@@ -116,16 +134,31 @@ AudioProcessorEditor* RustProcessor::createEditor()
 const std::vector<RustProcessor::Preset>& RustProcessor::factoryPresets()
 {
     using V = std::vector<std::pair<String, float>>;
-    auto pr = [] (float rust, float age, float bars, float mix) { return V { { "rust", rust }, { "age", age }, { "ageBars", bars }, { "mix", mix }, { "output", 0 } }; };
+    // mods: 7 lettere, una per modulo nell'ordine Ox Co Cr Hollow Fold Bite Rattle (1 = acceso)
+    auto pr = [] (float rust, float age, float bars, float mix, const char* mods, float sub = 2)
+    {
+        V v { { "rust", rust }, { "age", age }, { "ageBars", bars }, { "mix", mix }, { "output", 0 }, { "subLock", sub } };
+        for (int m = 0; m < rust::kMods; ++m)
+        {
+            v.push_back ({ String ("on_") + kModIds[m], mods[m] == '1' ? 1.0f : 0.0f });
+            v.push_back ({ String ("amt_") + kModIds[m], 100.0f });
+        }
+        return v;
+    };
     static const std::vector<Preset> presets {
-        { "INFEED Rust",   pr (45, 0, 2, 100) },
-        { "Light Oxide",   pr (20, 0, 2, 100) },
-        { "Corroded",      pr (58, 0, 2, 100) },
-        { "Crumbling",     pr (88, 0, 2, 100) },
-        { "Rust Build 16", pr (8, 100, 2, 100) },
-        { "Rust Build 32", pr (15, 90, 3, 100) },
-        { "Parallel Rust", pr (75, 0, 2, 45) },
-        { "Clean",         pr (0, 0, 2, 100) } };
+        { "INFEED Rust",   pr (45, 0, 2, 100, "1110000") },
+        { "Light Oxide",   pr (20, 0, 2, 100, "1110000") },
+        { "Corroded",      pr (58, 0, 2, 100, "1110000") },
+        { "Crumbling",     pr (88, 0, 2, 100, "1110000") },
+        { "Full Chain",    pr (62, 0, 2, 100, "1111111") },
+        { "Hollow Pipe",   pr (50, 0, 2, 100, "1101000") },
+        { "Folded Steel",  pr (55, 0, 2, 100, "1100100") },
+        { "Rattle & Bite", pr (60, 0, 2, 100, "0100011") },
+        { "Rust Build 16", pr (8, 100, 2, 100, "1110000") },
+        { "Rust Build 32", pr (15, 90, 3, 100, "1111100") },
+        { "Parallel Rust", pr (75, 0, 2, 45, "1110000") },
+        { "Full Range",    pr (70, 0, 2, 100, "1110000", 0) },
+        { "Clean",         pr (0, 0, 2, 100, "1110000") } };
     return presets;
 }
 

@@ -54,6 +54,7 @@ int main()
         check (renderDiff (p, 2) > 0.05, "la ruggine cambia il suono");
         setP (p, "rust", 0);
         check (renderDiff (p, 2) == 0.0, "Rust 0: il suono passa identico");
+        check ((int) v (p, "subLock") == 2 && v (p, "on_ox") > 0.5f && v (p, "on_fold") < 0.5f, "Sub Lock 90 Hz e solo i tre stadi accesi di default");
     }
     {
         RustProcessor p;
@@ -64,10 +65,10 @@ int main()
         }
     }
     {
-        RustProcessor a; a.applyPreset (3); setP (a, "age", 42); setP (a, "key", 9);
+        RustProcessor a; a.applyPreset (3); setP (a, "age", 42); setP (a, "key", 9); setP (a, "on_bite", 1); setP (a, "amt_bite", 33);
         juce::MemoryBlock mb; a.getStateInformation (mb);
         RustProcessor b; b.setStateInformation (mb.getData(), (int) mb.getSize());
-        check (std::abs (v (b, "age") - 42) < 0.2f && (int) v (b, "key") == 9 && std::abs (v (b, "rust") - 88) < 0.2f && b.getPresetIndex() == 3, "salvataggio e ricarica del progetto");
+        check (std::abs (v (b, "age") - 42) < 0.2f && (int) v (b, "key") == 9 && std::abs (v (b, "rust") - 88) < 0.2f && v (b, "on_bite") > 0.5f && std::abs (v (b, "amt_bite") - 33) < 0.2f && b.getPresetIndex() == 3, "salvataggio e ricarica del progetto");
     }
     {
         RustProcessor p;
