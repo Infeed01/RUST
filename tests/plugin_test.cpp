@@ -1,0 +1,96 @@
+// Test del plugin completo senza DAW: preset, stato, ponte web, mono/stereo, trasporto.
+#include "../Source/PluginProcessor.h"
+#include "../Source/UiBridge.h"
+#include <cstdio>
+
+static int fails = 0;
+static void check (bool ok, const char* what) { std::printf ("%s %s\n", ok ? "OK  " : "FAIL", what); if (! ok) ++fails; }
+static float v (RustProcessor& p, const char* id) { return p.apvts.getRawParameterValue (id)->load(); }
+static void setP (RustProcessor& p, const char* id, float val) { auto* par = p.apvts.getParameter (id); par->setValueNotifyingHost (par->convertTo0to1 (val)); }
+
+struct Head : juce::AudioPlayHead
+{
+    double ppq = 0; bool playing = true;
+    juce::Optional<PositionInfo> getPosition() const override
+    { PositionInfo i; i.setBpm (140.0); i.setIsPlaying (playing); i.setPpqPosition (ppq); return i; }
+};
+
+static double renderDiff (RustProcessor& p, int channels, bool playing = true)
+{
+    const double sr = 48000; const int B = 480, N = B * 200, beat = (int) (sr * 60 / 140);
+    Head head; head.playing = playing; p.setPlayHead (&head);
+    p.setPlayConfigDetails (channels, channels, sr, B);
+    p.prepareToPlay (sr, B);
+    juce::AudioBuffer<float> buf (channels, B); juce::MidiBuffer m;
+    double ph = 0, worst = 0;
+    for (int s = 0; s < N; s += B)
+    {
+        head.ppq = s * 140.0 / 60.0 / sr;
+        std::vector<float> in ((size_t) B);
+        for (int i = 0; i < B; ++i)
+        {
+            const int k = (s + i) % beat; const double t = k / sr;
+            ph += 2 * juce::MathConstants<double>::pi * (48 + 260 * std::exp (-t * 45)) / sr;
+            in[(size_t) i] = (float) (0.8 * std::sin (ph) * std::exp (-t * 8));
+            for (int c = 0; c < channels; ++c) buf.setSample (c, i, in[(size_t) i]);
+        }
+        p.processBlock (buf, m);
+        for (int i = 0; i < B; ++i)
+        {
+            if (! std::isfinite (buf.getSample (0, i))) return 1e9;
+            worst = std::max (worst, (double) std::abs (buf.getSample (0, i) - in[(size_t) i]));
+        }
+    }
+    p.setPlayHead (nullptr);
+    return worst;
+}
+
+int main()
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    {
+        RustProcessor p;
+        check (std::abs (v (p, "rust") - 45) < 0.01f && p.getPresetIndex() == 0, "si apre su INFEED Rust (45%)");
+        check (renderDiff (p, 2) > 0.05, "la ruggine cambia il suono");
+        setP (p, "rust", 0);
+        check (renderDiff (p, 2) == 0.0, "Rust 0: il suono passa identico");
+    }
+    {
+        RustProcessor p;
+        for (int i = 0; i < RustProcessor::numPresets(); ++i)
+        {
+            p.applyPreset (i);
+            check (renderDiff (p, 2) < 3.0, ("preset " + RustProcessor::presetName (i) + ": suona senza esplodere").toRawUTF8());
+        }
+    }
+    {
+        RustProcessor a; a.applyPreset (3); setP (a, "age", 42); setP (a, "key", 9);
+        juce::MemoryBlock mb; a.getStateInformation (mb);
+        RustProcessor b; b.setStateInformation (mb.getData(), (int) mb.getSize());
+        check (std::abs (v (b, "age") - 42) < 0.2f && (int) v (b, "key") == 9 && std::abs (v (b, "rust") - 88) < 0.2f && b.getPresetIndex() == 3, "salvataggio e ricarica del progetto");
+    }
+    {
+        RustProcessor p;
+        check (renderDiff (p, 1) > 0.05, "funziona in mono");
+        check (renderDiff (p, 2, false) > 0.05, "funziona a trasporto fermo");
+    }
+    {
+        RustProcessor p; UiBridge br (p);
+        const auto init = br.makeInit();
+        check (init["params"].size() == (int) p.getParameters().size() && init["presets"].size() == RustProcessor::numPresets(), "ponte web: init");
+        renderDiff (p, 2);
+        const auto tick = br.makeTick();
+        check (tick["so"].size() == rust::Engine::kSnapBins && (double) tick["rust"] > 0.4, "ponte web: tick con l'ultimo colpo e la ruggine");
+        auto* o = new juce::DynamicObject(); o->setProperty ("t", "set"); o->setProperty ("id", "rust"); o->setProperty ("n", 0.5);
+        br.handle (juce::var (o));
+        check (std::abs (v (p, "rust") - 50) < 0.1f, "ponte web: set di un parametro");
+        auto* o2 = new juce::DynamicObject(); o2->setProperty ("t", "set"); o2->setProperty ("id", "rust"); o2->setProperty ("n", "boom");
+        br.handle (juce::var (o2));
+        check (std::abs (v (p, "rust") - 50) < 0.1f, "ponte web: messaggio malformato ignorato");
+        auto* o3 = new juce::DynamicObject(); o3->setProperty ("t", "preset"); o3->setProperty ("i", 3);
+        br.handle (juce::var (o3));
+        check (p.getPresetIndex() == 3 && std::abs (v (p, "rust") - 88) < 0.2f, "ponte web: cambio preset");
+    }
+    std::printf (fails == 0 ? "TUTTO OK\n" : "%d TEST FALLITI\n", fails);
+    return fails == 0 ? 0 : 1;
+}
