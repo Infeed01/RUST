@@ -135,6 +135,17 @@ public:
             else frag = Frag {};
 
             const bool active = r > 1.0e-5;
+            // coefficienti calcolati una volta per campione (non per canale)
+            double oxG = 1, oxB = 0, oxNorm = 1, oxLg = 1, coG = 1, coB = 0, coNorm = 1, tB = 0, tCo = 0;
+            if (active && o > 0)
+            {
+                oxG = dbToGain (2.0 + 8.0 * o * hitVar.drive); oxB = 0.05 * o * hitVar.bias; oxNorm = std::pow (oxG, -0.8);
+                oxLg = Svf::gFor (sr, 20000.0 * std::pow (0.32, o) * hitVar.tone); tB = std::tanh (oxB);
+            }
+            if (active && co > 0)
+            {
+                coG = dbToGain (co * 13.0 * hitVar.drive); coB = 0.08 * co * hitVar.bias; coNorm = std::pow (coG, -0.75); tCo = std::tanh (coB);
+            }
             double outPk = 0, inPk = 0;
             for (int ch = 0; ch < c; ++ch)
             {
@@ -145,10 +156,8 @@ public:
                     // 1. OSSIDAZIONE
                     if (o > 0)
                     {
-                        const double g = dbToGain (2.0 + 8.0 * o * hitVar.drive), b = 0.05 * o * hitVar.bias;
-                        const double sat = (s_.oxSat.run (s * g + b) - std::tanh (b)) / std::pow (g, 0.8);
-                        const double lg = Svf::gFor (sr, 20000.0 * std::pow (0.32, o) * hitVar.tone);
-                        const double ox = s_.oxLp.run (sat, lg, 0.8);
+                        const double sat = (s_.oxSat.run (s * oxG + oxB) - tB) * oxNorm;
+                        const double ox = s_.oxLp.run (sat, oxLg, 0.8);
                         s += o * (ox - s);
                     }
                     // 2. CORROSIONE
@@ -168,8 +177,7 @@ public:
                             s_.holeLeft -= 1.0;
                         }
                         // distorsione ruvida: metà morbida, metà dura, leggermente asimmetrica
-                        const double g = dbToGain (co * 13.0 * hitVar.drive), b = 0.08 * co * hitVar.bias;
-                        const double rough = (0.55 * (s_.coSat.run (s * g + b) - std::tanh (b)) + 0.45 * s_.coClip.run (s * g * 0.8)) / std::pow (g, 0.75);
+                        const double rough = (0.55 * (s_.coSat.run (s * coG + coB) - tCo) + 0.45 * s_.coClip.run (s * coG * 0.8)) * coNorm;
                         s += co * (rough - s);
                         // grana: le alte del segnale moltiplicate per rumore, quindi respira col colpo
                         s_.gritLp += gritC * (s - s_.gritLp);
