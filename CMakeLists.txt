@@ -39,7 +39,7 @@ target_sources(Rust PRIVATE Source/PluginProcessor.cpp Source/WebEditor.cpp)
 
 # interfaccia web (HTML, immagini, font) incorporata nel plugin: funziona offline
 juce_add_binary_data(RustUI SOURCES
-    ui/index.html ui/knob.webp ui/logo.webp
+    ui/index.html ui/knob.webp ui/logo.webp ui/art.webp
     ui/Oswald.ttf ui/ShareTechMono.ttf ui/BigShoulders.ttf)
 
 target_compile_definitions(Rust PUBLIC

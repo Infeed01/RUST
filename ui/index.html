@@ -371,33 +371,46 @@ const field=(()=>{const f=new Float32Array(LW*LH);const oct=[[8,.5],[22,.28],[60
 const grain=new Float32Array(LW*LH).map(()=>Math.random());
 const low=document.createElement("canvas");low.width=LW;low.height=LH;const lg=low.getContext("2d"),img=lg.createImageData(LW,LH);
 let artLevel=-1;
-function paintPlate(r){artLevel=r;const d=img.data,front=0.08+r*0.95;
- for(let i=0;i<LW*LH;i++){const y=(i/LW)|0,f=field[i],gr=grain[i];
-  // acciaio spazzolato
-  let R=58+gr*22-y*0.02,G=60+gr*22-y*0.02,B=64+gr*24-y*0.02;
-  const depth=(front-f)/0.25;   // quanto è dentro la ruggine
-  if(depth>0){const t=Math.min(1,depth);
-   // dal giallo-arancio dell'ossido fresco al marrone scuro della corrosione
-   const rr=150+70*(1-t)+gr*40,rg=70+40*(1-t)+gr*20,rb=22+gr*12;
-   R=R+(rr-R)*Math.min(1,t*1.6);G=G+(rg-G)*Math.min(1,t*1.6);B=B+(rb-B)*Math.min(1,t*1.6);
-   if(t>0.6){const k=(t-0.6)/0.4;R*=1-0.45*k;G*=1-0.5*k;B*=1-0.5*k}}
-  // buchi: il ferro si sbriciola
-  if(r>0.6&&f<(r-0.6)*0.9+0.1&&gr<0.55+r*0.3){const k=Math.min(1,((r-0.6)*0.9+0.1-f)/0.05);R*=1-k;G*=1-k;B*=1-k}
-  d[i*4]=R;d[i*4+1]=G;d[i*4+2]=B;d[i*4+3]=255}
+// artwork: la mano di ferro. A ruggine bassa è acciaio quasi grigio, salendo prende colore e ruggine,
+// nello Sgretolamento si bucherella. A ogni colpo le crepe incandescenti si accendono.
+const ART=new Image();ART.src="art.webp";
+let artGrey=null,artHot=null;
+ART.onload=()=>{
+ // tutto con i metodi di fusione del canvas (nessuna lettura dei pixel: funziona ovunque)
+ const mk=()=>{const c=document.createElement("canvas");c.width=AW;c.height=AH;return c};
+ artGrey=mk();const g=artGrey.getContext("2d");g.drawImage(ART,0,0,AW,AH);
+ g.globalCompositeOperation="saturation";g.fillStyle="#808080";g.fillRect(0,0,AW,AH);
+ g.globalCompositeOperation="multiply";g.fillStyle="#e8eefa";g.fillRect(0,0,AW,AH);g.globalCompositeOperation="source-over";
+ // solo le parti rosse e incandescenti, per farle pulsare sul colpo
+ artHot=mk();const h=artHot.getContext("2d");h.drawImage(ART,0,0,AW,AH);
+ h.globalCompositeOperation="multiply";h.fillStyle="#ff2200";h.fillRect(0,0,AW,AH);
+ h.globalCompositeOperation="multiply";h.drawImage(ART,0,0,AW,AH);h.globalCompositeOperation="source-over";
+ artLevel=-1};
+// maschera dei buchi (Sgretolamento): macchie nere con il bordo arrugginito
+function paintPlate(r){artLevel=r;const d=img.data,k=sm(0.6,1.0,r);
+ for(let i=0;i<LW*LH;i++){const f=field[i],gr=grain[i];let a=0,R=0,G=0,B=0;
+  if(k>0){const lim=0.06+k*0.32;
+   if(f<lim&&gr<0.5+k*0.4){a=Math.min(1,(lim-f)/0.04);R=6;G=3;B=2}
+   else if(f<lim+0.035){a=0.55*Math.min(1,(lim+0.035-f)/0.035)*k;R=120+gr*60;G=46+gr*20;B=14}}
+  d[i*4]=R;d[i*4+1]=G;d[i*4+2]=B;d[i*4+3]=a*255}
  lg.putImageData(img,0,0)}
 const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
 const ARTNAMES={rust:"RUST",age:"AGE",key:"LOW END & KEY",out:"OUTPUT"};let artCur="rust";
-function drawArt(t){const g=ag;
+function drawArt(t){const g=ag;g.fillStyle="#050303";g.fillRect(0,0,AW,AH);
  if(Math.abs(rustNow-artLevel)>0.004)paintPlate(rustNow);
- const z=1.02+Math.sin(t*0.3)*0.01,dw=AW*z,dh=AH*z;
- g.imageSmoothingEnabled=true;g.drawImage(low,(AW-dw)/2,(AH-dh)/2,dw,dh);
- // rivetti
- for(const[x,y]of[[28,28],[AW-28,28],[28,AH-28],[AW-28,AH-28],[AW/2,28],[AW/2,AH-28]]){const r=g.createRadialGradient(x-3,y-3,1,x,y,11);r.addColorStop(0,rustNow>.4?"#8a5a3a":"#9a9ea6");r.addColorStop(.6,rustNow>.4?"#4a2a18":"#3b3e43");r.addColorStop(1,"#111");g.fillStyle=r;g.beginPath();g.arc(x,y,11,0,7);g.fill()}
- // colpo: la lastra vibra e si scalda un attimo
+ const z=1.03+Math.sin(t*0.25)*0.012,dw=AW*z,dh=AH*z,dx=(AW-dw)/2,dy=(AH-dh)/2;
  const since=(performance.now()-hitAt)/1000,fl=reduce?0:Math.max(0,1-since*4);
- if(fl>0.01){g.globalCompositeOperation="lighter";g.fillStyle=`rgba(255,120,40,${0.12*fl})`;g.fillRect(0,0,AW,AH);g.globalCompositeOperation="source-over";
-  const o=(Math.random()-.5)*6*fl;g.drawImage(art,o,0)}
- const v=g.createRadialGradient(AW/2,AH/2,AW*.3,AW/2,AH/2,AH*.7);v.addColorStop(0,"rgba(0,0,0,0)");v.addColorStop(1,"rgba(0,0,0,.6)");g.fillStyle=v;g.fillRect(0,0,AW,AH);
+ if(artGrey){
+  g.drawImage(artGrey,dx,dy,dw,dh);
+  g.globalAlpha=0.2+0.8*sm(0,0.6,rustNow);g.drawImage(ART,dx,dy,dw,dh);g.globalAlpha=1;
+  // le crepe incandescenti respirano e si accendono a ogni colpo
+  g.globalCompositeOperation="lighter";g.globalAlpha=Math.min(1,0.3+0.4*rustNow+0.9*fl);g.drawImage(artHot,dx,dy,dw,dh);
+  g.globalAlpha=1;g.globalCompositeOperation="source-over";
+  g.drawImage(low,dx,dy,dw,dh);
+ }
+ if(fl>0.01){g.globalCompositeOperation="lighter";g.fillStyle=`rgba(255,90,30,${0.08*fl})`;g.fillRect(0,0,AW,AH);g.globalCompositeOperation="source-over";
+  const o=(Math.random()-.5)*5*fl;g.drawImage(art,o,0)}
+ const v=g.createRadialGradient(AW/2,AH/2,AW*.3,AW/2,AH/2,AH*.7);v.addColorStop(0,"rgba(0,0,0,0)");v.addColorStop(1,"rgba(0,0,0,.55)");g.fillStyle=v;g.fillRect(0,0,AW,AH);
  g.fillStyle="rgba(0,0,0,.16)";for(let y=0;y<AH;y+=4)g.fillRect(0,y,AW,2);
  document.getElementById("artlab").textContent="ART · RUST · "+(ARTNAMES[artCur]||"")}
 document.addEventListener("pointerover",e=>{const pl=e.target.closest&&e.target.closest("[data-art]");if(pl)artCur=pl.dataset.art});
