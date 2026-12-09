@@ -156,7 +156,7 @@ const PR={};let PRESETS=[],program=0,bpm=140,hits=-1,scale=1,dragId=null,rustNow
 const V=id=>PR[id]?PR[id].v:0, IX=id=>Math.round(V(id));
 const ups=[];
 function toN(p,v){return p.max>p.min?(v-p.min)/(p.max-p.min):0}
-function setN(id,n){const p=PR[id];if(!p)return;n=Math.max(0,Math.min(1,n));p.n=n;
+function setN(id,n){const p=PR[id];if(!p)return;n=Math.max(0,Math.min(1,n));if(Math.abs(n-p.n)>1e-4)knobKick=Math.min(1,(typeof knobKick==="number"?knobKick:0)+0.35+Math.abs(n-p.n)*6);p.n=n;
  if(p.type==="choice")p.v=Math.round(n*(p.choices.length-1));else if(p.type==="bool")p.v=n>0.5?1:0;
  else{p.v=p.min+n*(p.max-p.min);p.text=fmt(id,p.v)}
  send({t:"set",id,n})}
@@ -314,7 +314,7 @@ function updStages(){updMods();document.getElementById("rustNow").textContent=Ma
 // ================= aggiornamenti dal plugin =================
 let snapIn=new Float32Array(300),snapOut=new Float32Array(300),snapT=0;
 function onTick(t){
- if(t.p)for(const id in t.p){const p=PR[id];if(!p)continue;const[n,v,text]=t.p[id];if(dragId===id&&p.type==="float")continue;p.n=n;p.v=v;p.text=text;refresh(id)}
+ if(t.p)for(const id in t.p){const p=PR[id];if(!p)continue;const[n,v,text]=t.p[id];if(dragId===id&&p.type==="float")continue;if(Math.abs(n-p.n)>1e-3)knobKick=Math.min(1,knobKick+0.2);p.n=n;p.v=v;p.text=text;refresh(id)}
  if(t.bpm&&t.bpm!==bpm){bpm=t.bpm;document.getElementById("bpm").textContent=bpm.toFixed(1)}
  if(t.rust!==undefined&&Math.abs(t.rust-rustNow)>0.001){rustNow=t.rust;updStages()}
  if(t.program!==undefined&&t.program!==program){program=t.program;document.getElementById("pName").textContent=(PRESETS[program]||"").toUpperCase()}
@@ -396,10 +396,20 @@ function paintPlate(r){artLevel=r;const d=img.data,k=sm(0.6,1.0,r);
  lg.putImageData(img,0,0)}
 const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
 const ARTNAMES={rust:"RUST",age:"AGE",key:"LOW END & KEY",out:"OUTPUT"};let artCur="rust";
-function drawArt(t){const g=ag;g.fillStyle="#050303";g.fillRect(0,0,AW,AH);
+// ---- CRT: l'artwork passa in un monitor a tubo (come nei video promo): righe, aberrazione RGB, bagliore,
+// neve, barra che scorre, sfarfallio. Quando giri una manopola il segnale si "strappa" (come FORGE KICK).
+const mkC=(w,h)=>{const c=document.createElement("canvas");c.width=w;c.height=h;return c};
+const frameC=mkC(AW,AH),fg2=frameC.getContext("2d"),chanC=mkC(AW,AH),cg=chanC.getContext("2d"),bloomC=mkC(55,155),bg=bloomC.getContext("2d");
+const snowC=(()=>{const c=mkC(AW+128,AH+128),g=c.getContext("2d"),im=g.createImageData(c.width,c.height);
+ for(let i=0;i<im.data.length;i+=4){const v=Math.random()*255;im.data[i]=im.data[i+1]=im.data[i+2]=v;im.data[i+3]=255}g.putImageData(im,0,0);return c})();
+let knobKick=0;
+function channel(src,col,ox){cg.globalCompositeOperation="source-over";cg.clearRect(0,0,AW,AH);cg.drawImage(src,ox,0);
+ cg.globalCompositeOperation="multiply";cg.fillStyle=col;cg.fillRect(0,0,AW,AH);cg.globalCompositeOperation="source-over";return chanC}
+function drawArt(t){
+ const g=fg2;g.fillStyle="#050303";g.fillRect(0,0,AW,AH);
  if(Math.abs(rustNow-artLevel)>0.004)paintPlate(rustNow);
  const z=1.03+Math.sin(t*0.25)*0.012,dw=AW*z,dh=AH*z,dx=(AW-dw)/2,dy=(AH-dh)/2;
- const since=(performance.now()-hitAt)/1000,fl=reduce?0:Math.max(0,1-since*4);
+ const since=(performance.now()-hitAt)/1000,fl=reduce?0:Math.max(0,1-since*4),kk=reduce?0:knobKick;
  if(artGrey){
   g.drawImage(artGrey,dx,dy,dw,dh);
   g.globalAlpha=0.2+0.8*sm(0,0.6,rustNow);g.drawImage(ART,dx,dy,dw,dh);g.globalAlpha=1;
@@ -408,10 +418,30 @@ function drawArt(t){const g=ag;g.fillStyle="#050303";g.fillRect(0,0,AW,AH);
   g.globalAlpha=1;g.globalCompositeOperation="source-over";
   g.drawImage(low,dx,dy,dw,dh);
  }
- if(fl>0.01){g.globalCompositeOperation="lighter";g.fillStyle=`rgba(255,90,30,${0.08*fl})`;g.fillRect(0,0,AW,AH);g.globalCompositeOperation="source-over";
-  const o=(Math.random()-.5)*5*fl;g.drawImage(art,o,0)}
- const v=g.createRadialGradient(AW/2,AH/2,AW*.3,AW/2,AH/2,AH*.7);v.addColorStop(0,"rgba(0,0,0,0)");v.addColorStop(1,"rgba(0,0,0,.55)");g.fillStyle=v;g.fillRect(0,0,AW,AH);
- g.fillStyle="rgba(0,0,0,.16)";for(let y=0;y<AH;y+=4)g.fillRect(0,y,AW,2);
+ // strappi orizzontali quando giri una manopola (e un poco sul colpo)
+ const tear=Math.max(kk,fl*0.35);
+ if(tear>0.03){const n=2+Math.floor(tear*9);for(let i=0;i<n;i++){const y=Math.random()*AH,h=3+Math.random()*(10+50*tear),o=(Math.random()-.5)*tear*70;g.drawImage(frameC,0,y,AW,h,o,y,AW,h)}}
+ // ---- composizione sul canvas visibile
+ const o=ag;o.globalCompositeOperation="source-over";o.fillStyle="#000";o.fillRect(0,0,AW,AH);
+ const ab=1.5+tear*7+Math.sin(t*1.3)*0.4;   // aberrazione cromatica in pixel
+ o.globalCompositeOperation="lighter";
+ o.drawImage(channel(frameC,"#ff0000",ab),0,0);
+ o.drawImage(channel(frameC,"#00ff00",0),0,0);
+ o.drawImage(channel(frameC,"#0000ff",-ab),0,0);
+ // bagliore del fosforo
+ bg.clearRect(0,0,55,155);bg.drawImage(frameC,0,0,55,155);o.globalAlpha=0.22+0.15*fl;o.imageSmoothingEnabled=true;o.drawImage(bloomC,0,0,AW,AH);o.globalAlpha=1;
+ o.globalCompositeOperation="source-over";
+ // neve, più forte con la ruggine e quando giri le manopole
+ o.globalAlpha=0.05+0.08*rustNow+0.25*tear;o.globalCompositeOperation="overlay";o.drawImage(snowC,-Math.random()*128,-Math.random()*128);
+ o.globalAlpha=1;o.globalCompositeOperation="source-over";
+ // barra che scorre e sfarfallio
+ if(!reduce){const roll=((t*70)%(AH+240))-120,rg=o.createLinearGradient(0,roll,0,roll+120);rg.addColorStop(0,"rgba(255,255,255,0)");rg.addColorStop(.5,"rgba(255,235,225,.06)");rg.addColorStop(1,"rgba(255,255,255,0)");o.fillStyle=rg;o.fillRect(0,roll,AW,120);
+  o.fillStyle=`rgba(0,0,0,${0.03+Math.random()*0.04})`;o.fillRect(0,0,AW,AH)}
+ if(fl>0.01){o.globalCompositeOperation="lighter";o.fillStyle=`rgba(255,90,30,${0.07*fl})`;o.fillRect(0,0,AW,AH);o.globalCompositeOperation="source-over"}
+ // righe del tubo e bordi bombati
+ o.fillStyle="rgba(0,0,0,.28)";for(let y=0;y<AH;y+=4)o.fillRect(0,y,AW,2);
+ const v=o.createRadialGradient(AW/2,AH/2,AW*.28,AW/2,AH/2,AH*.66);v.addColorStop(0,"rgba(0,0,0,0)");v.addColorStop(.8,"rgba(0,0,0,.45)");v.addColorStop(1,"rgba(0,0,0,.85)");o.fillStyle=v;o.fillRect(0,0,AW,AH);
+ knobKick*=0.88;
  document.getElementById("artlab").textContent="ART · RUST · "+(ARTNAMES[artCur]||"")}
 document.addEventListener("pointerover",e=>{const pl=e.target.closest&&e.target.closest("[data-art]");if(pl)artCur=pl.dataset.art});
 
