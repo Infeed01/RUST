@@ -1,4 +1,4 @@
-name: Build macOS
+name: Build macOS + Windows
 
 on:
   push:
@@ -9,7 +9,67 @@ permissions:
   contents: write
 
 jobs:
+  win:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Scarica WebView2 SDK (collegamento statico)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path C:\wv2pkg\Microsoft.Web.WebView2.1.0.1901.177 | Out-Null
+          Invoke-WebRequest -Uri https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.1901.177 -OutFile C:\wv2.zip
+          Expand-Archive -Path C:\wv2.zip -DestinationPath C:\wv2pkg\Microsoft.Web.WebView2.1.0.1901.177 -Force
+
+      - name: Configura (x64)
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DRUST_TESTS=ON -DJUCE_WEBVIEW2_PACKAGE_LOCATION=C:/wv2pkg
+
+      - name: Compila
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Test del motore e del plugin
+        shell: bash
+        run: |
+          mkdir -p dist
+          set +e
+          ./build/RustPluginTest_artefacts/Release/RustPluginTest.exe > dist/win-test-plugin.txt 2>&1; P=$?
+          cat dist/win-test-plugin.txt
+          echo "WIN_PLUGIN=$P" | tee dist/win-summary.txt
+          if [ "$P" != "0" ]; then touch dist/WIN_FAILED.txt; fi
+
+      - name: Impacchetta
+        shell: pwsh
+        run: |
+          $art = "build/Rust_artefacts/Release/VST3/RUST.vst3"
+          New-Item -ItemType Directory -Force -Path "$art/Contents/Resources/licenses" | Out-Null
+          Copy-Item ui/licenses/* "$art/Contents/Resources/licenses/"
+          Copy-Item -Recurse $art dist/
+          Compress-Archive -Path dist/RUST.vst3 -DestinationPath dist/RUST-WIN-VST3.zip -Force
+
+      - name: Controllo con pluginval (VST3, strictness 5)
+        shell: bash
+        run: |
+          curl -fsL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip \
+            || curl -fsL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          unzip -q pv.zip -d pv
+          set +e
+          ./pv/pluginval.exe --strictness-level 5 --skip-gui-tests --validate dist/RUST.vst3 > dist/win-pluginval-vst3.txt 2>&1; A=$?
+          ./pv/pluginval.exe --strictness-level 5 --validate dist/RUST.vst3 > dist/win-pluginval-vst3-gui.txt 2>&1; B=$?
+          echo "WIN_VST3=$A WIN_VST3_GUI=$B" | tee -a dist/win-summary.txt
+          tail -5 dist/win-pluginval-*.txt
+          if [ "$A" != "0" ]; then touch dist/WIN_FAILED.txt; fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RUST-win
+          path: |
+            dist/RUST-WIN-VST3.zip
+            dist/win-*.txt
+            dist/WIN_FAILED.txt
+
   mac:
+    needs: win
+    if: always()
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
@@ -84,6 +144,13 @@ jobs:
             dist/*.zip
             dist/pluginval-*.txt
 
+      - name: Prendi la build Windows
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: RUST-win
+          path: dist
+
       - name: Pubblica i binari sul ramo "bin"
         run: |
           set -e
@@ -103,4 +170,6 @@ jobs:
       - name: Esito dei test (dopo aver pubblicato i report)
         run: |
           cat /tmp/bin/test-summary.txt /tmp/bin/pluginval-summary.txt 2>/dev/null || true
+          cat /tmp/bin/win-summary.txt 2>/dev/null || echo "build Windows mancante"
+          if [ ! -f /tmp/bin/RUST-WIN-VST3.zip ] || [ -f /tmp/bin/WIN_FAILED.txt ]; then echo "Windows FALLITO"; exit 1; fi
           if [ -f /tmp/bin/TESTS_FAILED.txt ]; then echo "Alcuni test sono falliti: vedi i report nel ramo bin"; exit 1; fi

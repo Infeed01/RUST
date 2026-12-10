@@ -3,6 +3,8 @@ project(RUST VERSION 0.1.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Windows: runtime statico, il plugin non chiede di installare nulla
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 if(DEFINED JUCE_SOURCE_DIR_LOCAL)
     add_subdirectory(${JUCE_SOURCE_DIR_LOCAL} JUCE)
@@ -19,6 +21,10 @@ set(RUST_FORMATS VST3)
 if(APPLE)
     list(APPEND RUST_FORMATS AU)
 endif()
+set(RUST_WEBVIEW2 FALSE)
+if(WIN32)
+    set(RUST_WEBVIEW2 TRUE)
+endif()
 
 juce_add_plugin(Rust
     COMPANY_NAME "INFEED"
@@ -33,7 +39,8 @@ juce_add_plugin(Rust
     IS_MIDI_EFFECT FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE
     AU_MAIN_TYPE kAudioUnitType_Effect
-    VST3_CATEGORIES Fx Distortion)
+    VST3_CATEGORIES Fx Distortion
+    NEEDS_WEBVIEW2 ${RUST_WEBVIEW2})
 
 target_sources(Rust PRIVATE Source/PluginProcessor.cpp Source/WebEditor.cpp)
 
@@ -46,6 +53,9 @@ target_compile_definitions(Rust PUBLIC
     JUCE_WEB_BROWSER=1
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0)
+if(WIN32)
+    target_compile_definitions(Rust PUBLIC JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
+endif()
 
 target_link_libraries(Rust
     PRIVATE
