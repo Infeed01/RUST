@@ -1,0 +1,39 @@
+name: Pubblica build Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "ID della run con l'artefatto RUST-win"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: RUST-win
+          path: /tmp/win
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Ramo bin-win
+        run: |
+          set -e
+          ls -la /tmp/win
+          cat /tmp/win/win-summary.txt
+          git config user.name "build-bot"
+          git config user.email "build-bot@users.noreply.github.com"
+          SHA=$(git rev-parse --short HEAD)
+          git checkout --orphan bin-win
+          git rm -rf . > /dev/null
+          cp /tmp/win/* .
+          echo "build Windows dalla run ${{ inputs.run_id }} ($SHA)" > BUILD.txt
+          git add -A
+          git commit -m "Build Windows ${{ inputs.run_id }}"
+          git push -f origin bin-win
