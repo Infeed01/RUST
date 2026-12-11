@@ -284,6 +284,25 @@ int main (int argc, char** argv)
         }
         std::printf ("     Pitch track: picco sui kick che scendono %.2f, kick fermi %.2f, nota a riposo %.1f Hz\n", sweepPeak, flatMax, rest);
         check (sweepPeak > 1.8 && flatMax < 1.06 && std::abs (rest - 46.0) < 3.0, "Pitch track: segue la caduta del kick e torna sulla Key, anche con hat forti");
+        // kick che scendono CON hat forti: gli hat non devono piegare il metallo, e il kick dopo parte subito alto
+        rust::Engine t2; t2.prepare (SR, 2);
+        std::vector<float> C (N, 0.0f), D;
+        for (int b = 0; b < 24; ++b)
+        {
+            double ph = 0;
+            for (int i = 0; i < beat; ++i) { const double t = i / SR, f = 46.0 + 250.0 * std::exp (-t * 35.0); ph += 2 * dsp::kPi * f / SR; C[(size_t) (b * beat + i)] = (float) (0.8 * std::sin (ph) * std::exp (-t * 4)); }
+            for (int h = 1; h < 4; ++h) { const size_t at = (size_t) (b * beat + h * beat / 4); for (int i = 0; i < (int) (SR * 0.02); ++i) C[at + (size_t) i] += (float) (0.5 * nd (rng) * std::exp (-i / (SR * 0.004))); }
+        }
+        D = C; double lateMax = 0, head = 9;
+        for (size_t s = 0; s < N; s += 32)
+        {
+            t2.setParams (p); float* io[2] = { C.data() + s, D.data() + s }; t2.process (io, 2, (int) std::min<size_t> (32, N - s));
+            const size_t b = s / (size_t) beat, in = s % (size_t) beat;
+            if (b >= 4 && in > (size_t) (0.18 * SR)) lateMax = std::max (lateMax, t2.pitchRatio());
+            if (b >= 4 && in >= (size_t) (0.006 * SR) && in < (size_t) (0.006 * SR) + 32) head = std::min (head, t2.pitchRatio());
+        }
+        std::printf ("     Pitch track con hat: dopo 180 ms al massimo %.2f, a 6 ms dal kick almeno %.2f\n", lateMax, head);
+        check (lateMax < 1.3 && head > 1.6, "Pitch track: gli hat non piegano il metallo, il kick parte subito alto");
     }
     // il tubo (Hollow) è intonato sulla Key (un'ottava sopra) a vari sample rate
     {
