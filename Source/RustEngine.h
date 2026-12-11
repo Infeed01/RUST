@@ -20,6 +20,7 @@ using namespace dsp;
 
 // moduli della catena: ognuno si accende/spegne e ha la sua quantità; la manopola Rust li guida tutti
 enum Mod : int { Oxidation = 0, Corrosion, Crumble, Hollow, Fold, Bite, Rattle, kMods };
+constexpr int kRoomTypes = 5;
 
 struct Params
 {
@@ -30,7 +31,8 @@ struct Params
     float  track      = 0.6f;     // 0..1: le parti intonate (lastra, tubo) seguono la caduta di pitch del kick
     float  spread     = 0.3f;     // 0..1: metallo deformato, risonanze doppie leggermente scordate (anche in stereo)
     float  punch      = 0.0f;     // 0..1: quanto attacco del kick resta pulito (prima della ruggine)
-    float  room       = 0.0f;     // 0..1: piccola stanza di metallo sulla parte arrugginita (il sub resta asciutto)
+    float  room       = 0.0f;
+    int    roomType   = 0;        // 0 Metal, 1 Tank, 2 Pipe, 3 Container, 4 Warehouse     // 0..1: piccola stanza di metallo sulla parte arrugginita (il sub resta asciutto)
     float  subLockHz  = 90.0f;    // sotto questa frequenza il kick resta pulito, in fase e mono (0 = off)
     float  rust       = 0.0f;     // 0..1
     float  age        = 0.0f;     // 0..1: quanta ruggine in più arriva da sola lungo ageBars
@@ -88,14 +90,14 @@ public:
         det.prepare (sr);
         det.setSensitivity (0.5f);
         snapBin = std::max (1, (int) (sr * 0.001));
-        roomSize = 1; while (roomSize < (int) (0.0179 * 1.35 * sr) + 16) roomSize <<= 1;
+        roomSize = 1; while (roomSize < (int) (0.0671 * 1.35 * sr) + 16) roomSize <<= 1;
         roomMask = roomSize - 1;
         for (auto& r : roomL) r.assign ((size_t) roomSize, 0.0f);
         // coefficienti fissi che dipendono dal sample rate (stesso suono a 44.1, 48, 96, 192 kHz)
         cTrack = 1.0 - std::exp (-2.0 * kPi * 220.0 / sr);
         smRatio = std::exp (-1.0 / (sr * 0.004));
         cRoomHp = 1.0 - std::exp (-2.0 * kPi * 200.0 / sr);
-        cRoomLp = 1.0 - std::exp (-2.0 * kPi * 6100.0 / sr);
+        for (int t = 0; t < kRoomTypes; ++t) cRoomLpT[t] = 1.0 - std::exp (-2.0 * kPi * kRoom[t].lpHz / sr);
         cCombLp = 1.0 - std::exp (-2.0 * kPi * 4570.0 / sr);
         smRoom = std::exp (-1.0 / (sr * 0.03));
         decHeld = std::exp (-1.0 / (sr * 0.03));
@@ -122,7 +124,7 @@ public:
         for (auto& ch : chs) ch.combW = 0;
         for (auto& rm : roomL) std::fill (rm.begin(), rm.end(), 0.0f);
         roomW = 0; for (auto& d : roomLp) d = 0; for (int i = 0; i < 2; ++i) roomHpL[i] = roomHpR[i] = 0;
-        roomAmtSm = 0; pWsm = 0; prevPeakRatio = heldRatio = hitPeakRatio = 1;
+        roomAmtSm = 0; pWsm = 0; lastRoomType = -1; prevPeakRatio = heldRatio = hitPeakRatio = 1;
     }
 
     void setParams (const Params& np)
@@ -134,6 +136,7 @@ public:
         p.ageBars = std::clamp (p.ageBars, 1, 256);
         p.track = std::clamp (p.track, 0.0f, 1.0f); p.spread = std::clamp (p.spread, 0.0f, 1.0f);
         p.punch = std::clamp (p.punch, 0.0f, 1.0f); p.room = std::clamp (p.room, 0.0f, 1.0f);
+        p.roomType = std::clamp (p.roomType, 0, kRoomTypes - 1);
         bool seen[kMods] {}; bool ok = true;
         for (int m : p.order) { if (m < 0 || m >= kMods || seen[m]) { ok = false; break; } seen[m] = true; }
         if (! ok) p.order = Params {}.order;
@@ -394,9 +397,12 @@ public:
                 double inL = wet[0], inR = c > 1 ? wet[1] : wet[0];
                 for (int i = 0; i < 2; ++i) { roomHpL[i] += cRoomHp * (inL - roomHpL[i]); inL -= roomHpL[i]; roomHpR[i] += cRoomHp * (inR - roomHpR[i]); inR -= roomHpR[i]; }
                 double oL = 0, oR = 0;
-                roomRun (inL * 0.35, inR * 0.35, 0.7 + 0.6 * r, 0.25 + 0.65 * r, oL, oR);
-                if (c > 1) { wet[0] += amt * 1.6 * oL; wet[1] += amt * 1.6 * oR; }
-                else wet[0] += amt * 0.8 * (oL + oR);
+                const auto& rt = kRoom[p.roomType];
+                if (p.roomType != lastRoomType) { lastRoomType = p.roomType; cRoomLp = cRoomLpT[p.roomType]; }
+                roomRun (inL * 0.35, inR * 0.35, rt.size0 + rt.sizeR * r, rt.t0 + rt.tR * r, rt.ms, oL, oR);
+                const double gOut = 1.6 * rt.gain;
+                if (c > 1) { wet[0] += amt * gOut * oL; wet[1] += amt * gOut * oR; }
+                else wet[0] += amt * 0.5 * gOut * (oL + oR);
             }
             else roomWasOn = false;
 
@@ -709,9 +715,8 @@ private:
     }
 
     // Room: 4 linee con matrice di Hadamard, smorzamento nel giro; ritorna il bagnato stereo
-    void roomRun (double inL, double inR, double size, double t60, double& oL, double& oR) noexcept
+    void roomRun (double inL, double inR, double size, double t60, const double* baseMs, double& oL, double& oR) noexcept
     {
-        static constexpr double baseMs[kRoomLines] = { 7.3, 11.1, 13.7, 17.9 };
         double rd[kRoomLines];
         for (int l = 0; l < kRoomLines; ++l)
         {
@@ -780,6 +785,16 @@ private:
     PitchTrack pt;
     // Room: FDN a 4 linee (Hadamard), corta e brillante, solo sulla banda che arrugginisce
     static constexpr int kRoomLines = 4;
+    // i tipi di stanza: ritardi delle 4 linee (ms), dimensione e coda che crescono con Rust, smorzamento, guadagno per pareggiare il volume
+    struct RoomType { double ms[kRoomLines]; double size0, sizeR, t0, tR, lpHz, gain; };
+    static constexpr RoomType kRoom[kRoomTypes] = {
+        { {  7.3, 11.1, 13.7, 17.9 }, 0.7, 0.6, 0.25, 0.65, 6100.0, 1.0 },    // Metal: corta, brillante, un po' sbattuta
+        { { 23.1, 29.7, 37.3, 43.9 }, 1.0, 0.3, 1.00, 1.60, 2400.0, 1.06 },    // Tank: cisterna d'acciaio, cupa e lunga
+        { {  3.1,  3.3,  6.2,  9.4 }, 0.9, 0.3, 0.40, 0.80, 8000.0, 0.72 },    // Pipe: tubo stretto, eco metallica che fischia
+        { {  2.3,  3.7,  4.9,  6.1 }, 0.8, 0.4, 0.15, 0.35, 9000.0, 0.75 },    // Container: piccolo, sbattuto, clangy
+        { { 31.7, 41.3, 53.9, 67.1 }, 0.9, 0.4, 1.20, 1.80, 4500.0, 1.0 } };  // Warehouse: capannone, ampio
+    double cRoomLpT[kRoomTypes] {};
+    int lastRoomType = -1;
     std::array<std::vector<float>, kRoomLines> roomL;
     int roomSize = 4096, roomMask = 4095;
     bool roomWasOn = false;

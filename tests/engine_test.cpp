@@ -244,6 +244,24 @@ int main (int argc, char** argv)
         for (size_t i = (size_t) (2 * bar); i < la.size(); ++i) { dd += (la[i] - lb[i]) * (la[i] - lb[i]); ee += la[i] * la[i]; }
         std::printf ("     Room: sub cambiato di %.1f dB rispetto al sub\n", 10 * std::log10 (dd / ee + 1e-12));
         check (10 * std::log10 (dd / ee + 1e-12) < -20, "Room: il sub resta asciutto");
+        // tutti i tipi di Room: niente NaN, volume stabile, sub asciutto, si sentono diversi tra loro
+        {
+            bool okT = true; std::vector<float> prevL;
+            for (int ty = 0; ty < rust::kRoomTypes; ++ty)
+            {
+                auto q2 = rm; q2.roomType = ty; render (e, q2, loop, L, R);
+                bool fin = true; for (size_t i = 0; i < L.size(); ++i) fin &= std::isfinite (L[i]) && std::isfinite (R[i]);
+                const double dbT = 20 * std::log10 (rms (L, (size_t) (2 * bar), L.size()) / rms (loop.L, (size_t) (2 * bar), L.size()));
+                const auto lt = lowp (L); double d2 = 0; for (size_t i = (size_t) (2 * bar); i < la.size(); ++i) d2 += (la[i] - lt[i]) * (la[i] - lt[i]);
+                const double subDb = 10 * std::log10 (d2 / ee + 1e-12);
+                const double diffPrev = prevL.empty() ? 1.0 : maxDiff (L, prevL, (size_t) (2 * bar), L.size());
+                std::printf ("     Room tipo %d: volume %+.1f dB, sub cambiato %.1f dB, diverso dal precedente %.2f\n", ty, dbT, subDb, diffPrev);
+                okT &= fin && std::abs (dbT) < 3.0 && subDb < -20 && diffPrev > 0.02;
+                if (ty == 1) writeWav (dir + "/room_tank.wav", L, R);
+                prevL = L;
+            }
+            check (okT, "Room: i 5 tipi suonano diversi, volume stabile, sub asciutto");
+        }
         bool ok = true; double worst = 0;
         for (float tr : { 0.0f, 1.0f }) for (float sp : { 0.0f, 1.0f })
         {
@@ -358,7 +376,7 @@ int main (int argc, char** argv)
         bool ok = true; double pk = 0;
         for (int round = 0; round < 30; ++round)
         {
-            rust::Params p; p.rust = U (rng); p.age = U (rng); p.ageBars = 1 + (int) (U (rng) * 64); p.mix = U (rng); p.outDb = -12 + 24 * U (rng); p.keyHz = 30 + 900 * U (rng); p.subLockHz = U (rng) < 0.3 ? 0.0f : 60.0f + 60.0f * U (rng); for (auto& o : p.on) o = U (rng) < 0.6f; for (auto& a : p.amt) a = U (rng); p.order = rust::indexToOrder ((int) (U (rng) * rust::kNumOrders)); p.track = U (rng); p.spread = U (rng); p.punch = U (rng); p.room = U (rng);
+            rust::Params p; p.rust = U (rng); p.age = U (rng); p.ageBars = 1 + (int) (U (rng) * 64); p.mix = U (rng); p.outDb = -12 + 24 * U (rng); p.keyHz = 30 + 900 * U (rng); p.subLockHz = U (rng) < 0.3 ? 0.0f : 60.0f + 60.0f * U (rng); for (auto& o : p.on) o = U (rng) < 0.6f; for (auto& a : p.amt) a = U (rng); p.order = rust::indexToOrder ((int) (U (rng) * rust::kNumOrders)); p.track = U (rng); p.spread = U (rng); p.punch = U (rng); p.room = U (rng); p.roomType = (int) (U (rng) * 5) % 5;
             std::vector<float> A ((size_t) SR * 2), B ((size_t) SR * 2);
             for (size_t i = 0; i < A.size(); ++i) { A[i] = (U (rng) - 0.5f) * (round % 4 == 0 ? 8.0f : 1.0f); B[i] = A[i]; }
             if (round % 5 == 0) { A[500] = NAN; A[900] = INFINITY; }
