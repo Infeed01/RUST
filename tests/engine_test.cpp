@@ -1,6 +1,7 @@
 // Test offline del motore RUST: loop di kick sintetici, controlli automatici e WAV di prova.
 // clang++ -std=c++17 -O2 -o /tmp/et tests/engine_test.cpp && /tmp/et /tmp/rust
 #include "../Source/RustEngine.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <random>
@@ -172,6 +173,38 @@ int main (int argc, char** argv)
         p.on.fill (false); render (e, p, loop, L, R);
         check (maxDiff (L, loop.L, 0, L.size()) == 0.0, "tutti i moduli spenti: il suono passa identico");
     }
+    // ordine della catena
+    {
+        bool rt = true;
+        for (int i = 0; i < rust::kNumOrders; ++i) rt &= rust::orderToIndex (rust::indexToOrder (i)) == i;
+        check (rt, "ordine: i 5040 ordini si salvano e si rileggono uguali");
+        check (rust::indexToOrder (rust::classicOrderIndex()) == rust::Params {}.order, "ordine: il predefinito è Classic");
+        rust::Params p; p.rust = 0.9f; p.on.fill (true);
+        std::vector<float> Lc, Rc; render (e, p, loop, Lc, Rc);
+        auto rev = p; std::reverse (rev.order.begin(), rev.order.end());
+        render (e, rev, loop, L, R);
+        writeWav (dir + "/catena_reverse.wav", L, R);
+        const double dRev = maxDiff (L, Lc, (size_t) (2 * bar), L.size());
+        const double dbRev = 20 * std::log10 (rms (L, (size_t) (2 * bar), L.size()) / rms (loop.L, (size_t) (2 * bar), L.size()));
+        std::printf ("     Reverse: differenza da Classic %.2f, volume %+.1f dB\n", dRev, dbRev);
+        check (dRev > 0.05 && std::abs (dbRev) < 3.0, "ordine Reverse: suona diverso da Classic, volume stabile");
+        auto bad = p; bad.order = { 0, 0, 1, 2, 3, 4, 5 };
+        render (e, bad, loop, L, R);
+        check (maxDiff (L, Lc, 0, L.size()) == 0.0, "ordine non valido: torna a Classic");
+        std::mt19937 rng (11); bool ok = true; double worst = 0;
+        for (int k = 0; k < 24; ++k)
+        {
+            auto q = p; q.rust = 0.4f + 0.6f * (k % 6) / 5.0f; q.order = rust::indexToOrder ((int) (rng() % rust::kNumOrders));
+            render (e, q, loop, L, R);
+            bool fin = true; double pk = 0;
+            for (size_t i = 0; i < L.size(); ++i) { fin &= std::isfinite (L[i]) && std::isfinite (R[i]); pk = std::max (pk, (double) std::abs (L[i])); }
+            const double db = 20 * std::log10 (rms (L, (size_t) (2 * bar), L.size()) / rms (loop.L, (size_t) (2 * bar), L.size()));
+            worst = std::max (worst, std::abs (db));
+            ok &= fin && pk < 1.5 && std::abs (db) < 3.0;
+        }
+        std::printf ("     24 ordini a caso: scarto di volume massimo %.1f dB\n", worst);
+        check (ok, "ordini a caso: niente NaN, volume stabile");
+    }
     // blocchi diversi, mono
     {
         rust::Params p; p.rust = 0.8f; std::vector<float> L2, R2;
@@ -184,7 +217,7 @@ int main (int argc, char** argv)
         bool ok = true; double pk = 0;
         for (int round = 0; round < 30; ++round)
         {
-            rust::Params p; p.rust = U (rng); p.age = U (rng); p.ageBars = 1 + (int) (U (rng) * 64); p.mix = U (rng); p.outDb = -12 + 24 * U (rng); p.keyHz = 30 + 900 * U (rng); p.subLockHz = U (rng) < 0.3 ? 0.0f : 60.0f + 60.0f * U (rng); for (auto& o : p.on) o = U (rng) < 0.6f; for (auto& a : p.amt) a = U (rng);
+            rust::Params p; p.rust = U (rng); p.age = U (rng); p.ageBars = 1 + (int) (U (rng) * 64); p.mix = U (rng); p.outDb = -12 + 24 * U (rng); p.keyHz = 30 + 900 * U (rng); p.subLockHz = U (rng) < 0.3 ? 0.0f : 60.0f + 60.0f * U (rng); for (auto& o : p.on) o = U (rng) < 0.6f; for (auto& a : p.amt) a = U (rng); p.order = rust::indexToOrder ((int) (U (rng) * rust::kNumOrders));
             std::vector<float> A ((size_t) SR * 2), B ((size_t) SR * 2);
             for (size_t i = 0; i < A.size(); ++i) { A[i] = (U (rng) - 0.5f) * (round % 4 == 0 ? 8.0f : 1.0f); B[i] = A[i]; }
             if (round % 5 == 0) { A[500] = NAN; A[900] = INFINITY; }

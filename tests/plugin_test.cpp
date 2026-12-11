@@ -92,6 +92,28 @@ int main()
         br.handle (juce::var (o3));
         check (p.getPresetIndex() == 3 && std::abs (v (p, "rust") - 88) < 0.2f, "ponte web: cambio preset");
     }
+    {
+        RustProcessor p;
+        auto* par = p.apvts.getParameter ("order");
+        check ((int) v (p, "order") == rust::classicOrderIndex() && par->getCurrentValueAsText() == "OX>HO>FO>BI>CO>RA>CR", "ordine della catena: Classic di default");
+        check ((int) std::lround (par->convertFrom0to1 (par->getValueForText ("CR>RA>CO>BI>FO>HO>OX"))) == rust::orderToIndex ({ 2, 6, 1, 5, 4, 3, 0 }), "ordine: si scrive anche a lettere");
+        setP (p, "rust", 90); for (auto id : { "on_hollow", "on_fold", "on_bite", "on_rattle" }) setP (p, id, 1);
+        const double dClassic = renderDiff (p, 2);
+        juce::MemoryBlock before; p.getStateInformation (before);
+        setP (p, "order", (float) rust::orderToIndex ({ 2, 6, 1, 5, 4, 3, 0 }));
+        const double dRev = renderDiff (p, 2);
+        check (std::isfinite (dRev) && dRev < 3.0 && std::abs (dRev - dClassic) > 1e-4, "ordine Reverse: suona diverso e non esplode");
+        juce::MemoryBlock mb; p.getStateInformation (mb);
+        RustProcessor b; b.setStateInformation (mb.getData(), (int) mb.getSize());
+        check ((int) v (b, "order") == rust::orderToIndex ({ 2, 6, 1, 5, 4, 3, 0 }), "ordine: salvato e ricaricato col progetto");
+        // un progetto salvato prima dell'ordine (senza il parametro) si apre con Classic
+        auto xml = juce::AudioProcessor::getXmlFromBinary (before.getData(), (int) before.getSize());
+        for (auto* c = xml->getFirstChildElement(); c != nullptr; c = c->getNextElement())
+            if (c->getStringAttribute ("id") == "order") { xml->removeChildElement (c, true); break; }
+        juce::MemoryBlock old; juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        RustProcessor c; setP (c, "order", 17); c.setStateInformation (old.getData(), (int) old.getSize());
+        check ((int) v (c, "order") == rust::classicOrderIndex(), "progetti vecchi: l'ordine torna Classic");
+    }
     std::printf (fails == 0 ? "TUTTO OK\n" : "%d TEST FALLITI\n", fails);
     return fails == 0 ? 0 : 1;
 }

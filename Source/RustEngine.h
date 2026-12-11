@@ -25,6 +25,8 @@ struct Params
 {
     std::array<bool, kMods>  on  { true, true, true, false, false, false, false };
     std::array<float, kMods> amt { 1, 1, 1, 1, 1, 1, 1 };
+    // ordine dei moduli nella catena (una permutazione di 0..6). Classic = Ox, Hollow, Fold, Bite, Corrosion, Rattle, Crumble
+    std::array<int, kMods>   order { Oxidation, Hollow, Fold, Bite, Corrosion, Rattle, Crumble };
     float  subLockHz  = 90.0f;    // sotto questa frequenza il kick resta pulito, in fase e mono (0 = off)
     float  rust       = 0.0f;     // 0..1
     float  age        = 0.0f;     // 0..1: quanta ruggine in più arriva da sola lungo ageBars
@@ -36,6 +38,35 @@ struct Params
     float  mix        = 1.0f;
     float  outDb      = 0.0f;
 };
+
+// ordine della catena salvato come un solo numero (0..5039): codice di Lehmer della permutazione dei 7 moduli
+constexpr int kNumOrders = 5040;
+inline int orderToIndex (const std::array<int, kMods>& o) noexcept
+{
+    int idx = 0;
+    for (int i = 0; i < kMods; ++i)
+    {
+        int smaller = 0;
+        for (int j = i + 1; j < kMods; ++j) if (o[(size_t) j] < o[(size_t) i]) ++smaller;
+        int f = 1; for (int k = 2; k <= kMods - 1 - i; ++k) f *= k;
+        idx += smaller * f;
+    }
+    return idx;
+}
+inline std::array<int, kMods> indexToOrder (int idx) noexcept
+{
+    idx = std::clamp (idx, 0, kNumOrders - 1);
+    std::array<int, kMods> out {};
+    bool used[kMods] {};
+    for (int i = 0; i < kMods; ++i)
+    {
+        int f = 1; for (int k = 2; k <= kMods - 1 - i; ++k) f *= k;
+        int d = idx / f; idx %= f;
+        for (int m = 0; m < kMods; ++m) if (! used[m]) { if (d-- == 0) { out[(size_t) i] = m; used[m] = true; break; } }
+    }
+    return out;
+}
+inline int classicOrderIndex() noexcept { return orderToIndex (Params {}.order); }
 
 class Engine
 {
@@ -78,6 +109,9 @@ public:
         p.age = std::clamp (p.age, 0.0f, 1.0f);
         p.bpm = std::clamp (p.bpm, 30.0f, 400.0f);
         p.ageBars = std::clamp (p.ageBars, 1, 256);
+        bool seen[kMods] {}; bool ok = true;
+        for (int m : p.order) { if (m < 0 || m >= kMods || seen[m]) { ok = false; break; } seen[m] = true; }
+        if (! ok) p.order = Params {}.order;
     }
 
     void process (float* const* io, int numCh, int n) noexcept
@@ -197,14 +231,18 @@ public:
                 restPk = std::max (restPk, std::abs (s));
                 if (active)
                 {
-                    // OSSIDAZIONE
+                  for (const int mod : p.order)
+                  switch (mod)
+                  {
+                    case Oxidation:   // OSSIDAZIONE
                     if (o > 0)
                     {
                         const double sat = (s_.oxSat.run (s * oxG + oxB) - tB) * oxNorm;
                         const double ox = s_.oxLp.run (sat, oxLg, 0.8);
                         s += o * (ox - s);
                     }
-                    // HOLLOW: un tubo arrugginito, pettine accordato sulla Key (un'ottava sopra), con smorzamento nel giro
+                    break;
+                    case Hollow:      // HOLLOW: un tubo arrugginito, pettine accordato sulla Key (un'ottava sopra), con smorzamento nel giro
                     if (wHol > 0)
                     {
                         const double rd = s_.combRead (combDelay);
@@ -214,13 +252,15 @@ public:
                         s += std::min (1.0, wHol) * (v * (1.0 - holFb) * 1.8 - s) * 0.8;
                     }
                     else s_.combWrite (s);
-                    // FOLD: lamiera piegata, wavefolder a seno (con anti-aliasing)
+                    break;
+                    case Fold:        // FOLD: lamiera piegata, wavefolder a seno (con anti-aliasing)
                     if (wFold > 0)
                     {
                         const double fx = s_.fold.run (s, foldA) * 0.8;
                         s += std::min (1.0, wFold) * (fx - s);
                     }
-                    // BITE: raddrizzatore, aggiunge l'ottava sopra e morde
+                    break;
+                    case Bite:        // BITE: raddrizzatore, aggiunge l'ottava sopra e morde
                     if (wBite > 0)
                     {
                         const double rect = s_.rect.run (s);
@@ -228,7 +268,8 @@ public:
                         const double bt = s_.biteSat.run ((0.45 * s + 1.25 * (rect - s_.biteDc)) * 1.6) / 1.4;
                         s += std::min (1.0, wBite) * (bt - s);
                     }
-                    // CORROSIONE
+                    break;
+                    case Corrosion:   // CORROSIONE
                     if (co > 0)
                     {
                         if (s_.holeLeft <= 0 && rnd01() < hitVar.holeRate * co / sr)
@@ -251,7 +292,8 @@ public:
                         s_.nzLp += 0.55 * (nz - s_.nzLp);
                         s += hp * s_.nzLp * co * 1.1;
                     }
-                    // RATTLE: un bullone allentato che sfrigola solo sui picchi del colpo
+                    break;
+                    case Rattle:      // RATTLE: un bullone allentato che sfrigola solo sui picchi del colpo
                     if (wRat > 0)
                     {
                         const double excess = std::max (0.0, std::abs (s) - 0.5 * pkRest);
@@ -261,8 +303,9 @@ public:
                         rt = s_.ratLp.run (rt, ratLg, 1.0);
                         s += wRat * rt;
                     }
+                    break;
+                    case Crumble:     // SGRETOLAMENTO (solo dopo il punch): spezza quello che gli arriva da prima nella catena
                     ring[(size_t) ch][(size_t) (now & mask)] = (float) s;
-                    // SGRETOLAMENTO (solo dopo il punch)
                     if (k > 0.001)
                     {
                         double fr = readFrag (ch);
@@ -275,6 +318,9 @@ public:
                         fr += std::min (1.0, k) * 0.85 * (s_.held - fr);
                         s += std::min (1.0, k) * guard * (fr - s);
                     }
+                    break;
+                    default: break;
+                  }
                     // la lamiera accordata sotto il colpo (parte dell'Ossidazione)
                     if (o > 0)
                     {

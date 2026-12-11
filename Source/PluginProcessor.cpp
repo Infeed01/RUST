@@ -10,6 +10,14 @@ static const float kSubHz[] = { 0.0f, 60.0f, 90.0f, 120.0f };
 // moduli della catena, nello stesso ordine di rust::Mod
 static const char* const kModIds[] = { "ox", "co", "cr", "hollow", "fold", "bite", "rattle" };
 static const char* const kModNames[] = { "Oxidation", "Corrosion", "Crumble", "Hollow", "Fold", "Bite", "Rattle" };
+static const char* const kModShort[] = { "OX", "CO", "CR", "HO", "FO", "BI", "RA" };
+static juce::String orderText (int idx)
+{
+    const auto o = rust::indexToOrder (idx);
+    juce::StringArray s;
+    for (int m : o) s.add (kModShort[m]);
+    return s.joinIntoString (">");
+}
 
 AudioProcessorValueTreeState::ParameterLayout RustProcessor::createLayout()
 {
@@ -29,6 +37,27 @@ AudioProcessorValueTreeState::ParameterLayout RustProcessor::createLayout()
         p.push_back (std::make_unique<AudioParameterBool> (ParameterID { String ("on_") + kModIds[m], 1 }, String (kModNames[m]) + " On", m < 3));
         p.push_back (std::make_unique<F> (ParameterID { String ("amt_") + kModIds[m], 1 }, String (kModNames[m]) + " Amount", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pct));
     }
+    p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "order", 1 }, "Chain Order", 0, rust::kNumOrders - 1, rust::classicOrderIndex(),
+        AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return orderText (v); })
+                                     .withValueFromStringFunction ([] (const String& t)
+                                     {
+                                         // accetta "OX>HO>FO>..." oppure il numero
+                                         auto parts = StringArray::fromTokens (t.toUpperCase(), "> ,-", "");
+                                         parts.removeEmptyStrings();
+                                         if (parts.size() == rust::kMods)
+                                         {
+                                             std::array<int, rust::kMods> o {}; bool used[rust::kMods] {};
+                                             for (int i = 0; i < rust::kMods; ++i)
+                                             {
+                                                 int m = -1;
+                                                 for (int k = 0; k < rust::kMods; ++k) if (parts[i] == kModShort[k]) m = k;
+                                                 if (m < 0 || used[m]) return rust::classicOrderIndex();
+                                                 used[m] = true; o[(size_t) i] = m;
+                                             }
+                                             return rust::orderToIndex (o);
+                                         }
+                                         return jlimit (0, rust::kNumOrders - 1, t.getIntValue());
+                                     })));
     p.push_back (std::make_unique<F> (ParameterID { "mix", 1 }, "Mix", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pct));
     p.push_back (std::make_unique<F> (ParameterID { "output", 1 }, "Output", NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f, db));
     return { p.begin(), p.end() };
@@ -42,6 +71,7 @@ RustProcessor::RustProcessor()
     pRust = apvts.getRawParameterValue ("rust"); pAge = apvts.getRawParameterValue ("age"); pAgeBars = apvts.getRawParameterValue ("ageBars");
     pKey = apvts.getRawParameterValue ("key");   pMix = apvts.getRawParameterValue ("mix"); pOut = apvts.getRawParameterValue ("output");
     pSub = apvts.getRawParameterValue ("subLock");
+    pOrder = apvts.getRawParameterValue ("order");
     for (int m = 0; m < rust::kMods; ++m)
     {
         pOn[(size_t) m] = apvts.getRawParameterValue (String ("on_") + kModIds[m]);
@@ -85,6 +115,7 @@ void RustProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
     p.keyHz = (float) (130.8128 * std::pow (2.0, (int) pKey->load() / 12.0));   // ottava 3 (F = 174.6 Hz), come BOUNCE
     p.subLockHz = kSubHz[jlimit (0, 3, (int) pSub->load())];
     for (int m = 0; m < rust::kMods; ++m) { p.on[(size_t) m] = pOn[(size_t) m]->load() > 0.5f; p.amt[(size_t) m] = pAmt[(size_t) m]->load() * 0.01f; }
+    p.order = rust::indexToOrder ((int) std::lround (pOrder->load()));
     p.mix = pMix->load() * 0.01f;
     p.outDb = pOut->load();
     engine.setParams (p);
@@ -135,9 +166,17 @@ const std::vector<RustProcessor::Preset>& RustProcessor::factoryPresets()
 {
     using V = std::vector<std::pair<String, float>>;
     // mods: 7 lettere, una per modulo nell'ordine Ox Co Cr Hollow Fold Bite Rattle (1 = acceso)
-    auto pr = [] (float rust, float age, float bars, float mix, const char* mods, float sub = 2)
+    // order: 7 lettere, l'ordine della catena (O=Ox C=Co R=Crumble H=Hollow F=Fold B=Bite T=Rattle)
+    auto ord = [] (const char* o)
     {
-        V v { { "rust", rust }, { "age", age }, { "ageBars", bars }, { "mix", mix }, { "output", 0 }, { "subLock", sub } };
+        const char* key = "OCRHFBT";
+        std::array<int, rust::kMods> a {};
+        for (int i = 0; i < rust::kMods; ++i) for (int m = 0; m < rust::kMods; ++m) if (o[i] == key[m]) a[(size_t) i] = m;
+        return (float) rust::orderToIndex (a);
+    };
+    auto pr = [ord] (float rust, float age, float bars, float mix, const char* mods, float sub = 2, const char* order = "OHFBCTR")
+    {
+        V v { { "rust", rust }, { "age", age }, { "ageBars", bars }, { "mix", mix }, { "output", 0 }, { "subLock", sub }, { "order", ord (order) } };
         for (int m = 0; m < rust::kMods; ++m)
         {
             v.push_back ({ String ("on_") + kModIds[m], mods[m] == '1' ? 1.0f : 0.0f });
@@ -158,7 +197,12 @@ const std::vector<RustProcessor::Preset>& RustProcessor::factoryPresets()
         { "Rust Build 32", pr (15, 90, 3, 100, "1111100") },
         { "Parallel Rust", pr (75, 0, 2, 45, "1110000") },
         { "Full Range",    pr (70, 0, 2, 100, "1110000", 0) },
-        { "Clean",         pr (0, 0, 2, 100, "1110000") } };
+        { "Clean",         pr (0, 0, 2, 100, "1110000") },
+        // dalla 0.2: cambiano l'ordine della catena (in fondo, così i progetti vecchi tengono il nome giusto del preset)
+        { "Reverse Rust",  pr (62, 0, 2, 100, "1111111", 2, "RTCBFHO") },
+        { "Crumble First", pr (70, 0, 2, 100, "1110110", 2, "RCOBFHT") },
+        { "Bite Into Fold",pr (58, 0, 2, 100, "1100110", 2, "BFOCHTR") },
+        { "Pipe Grinder",  pr (55, 0, 2, 100, "1101101", 2, "CTHOFBR") } };
     return presets;
 }
 

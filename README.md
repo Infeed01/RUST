@@ -38,7 +38,13 @@ Ordine in catena: Ossidazione → Hollow → Fold → Bite → Corrosione → Ra
 | Mix | Pulito / arrugginito (40-60% = ruggine in parallelo) |
 | Output | Volume d'uscita |
 
-Preset: INFEED Rust, Light Oxide, Corroded, Crumbling, Full Chain, Hollow Pipe, Folded Steel, Rattle & Bite, Rust Build 16, Rust Build 32, Parallel Rust, Full Range (senza Sub Lock), Clean.
+Preset: INFEED Rust, Light Oxide, Corroded, Crumbling, Full Chain, Hollow Pipe, Folded Steel, Rattle & Bite, Rust Build 16, Rust Build 32, Parallel Rust, Full Range (senza Sub Lock), Clean, Reverse Rust, Crumble First, Bite Into Fold, Pipe Grinder.
+
+## Ordine della catena (dalla 0.2)
+I 7 moduli si possono mettere in qualsiasi ordine: si trascina il numero a sinistra di ogni modulo, oppure si sceglie un ordine pronto
+dal selettore "Chain order" (Classic, Reverse, Crumble first, Bite into fold, Grinder) o si tira il dado per un ordine a caso.
+L'ordine è il parametro "Chain Order" (0–5039, si salva col progetto). Classic è l'ordine della 0.1 e suona identico, bit per bit;
+i progetti salvati prima si aprono in Classic.
 
 ## Test
 
