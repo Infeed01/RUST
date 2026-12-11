@@ -1,0 +1,44 @@
+OK   si apre su INFEED Rust (45%)
+OK   la ruggine cambia il suono
+OK   Rust 0: il suono passa identico
+OK   Sub Lock 90 Hz e solo i tre stadi accesi di default
+OK   preset INFEED Rust: suona senza esplodere
+OK   preset Light Oxide: suona senza esplodere
+OK   preset Corroded: suona senza esplodere
+OK   preset Crumbling: suona senza esplodere
+OK   preset Full Chain: suona senza esplodere
+OK   preset Hollow Pipe: suona senza esplodere
+OK   preset Folded Steel: suona senza esplodere
+OK   preset Rattle & Bite: suona senza esplodere
+OK   preset Rust Build 16: suona senza esplodere
+OK   preset Rust Build 32: suona senza esplodere
+OK   preset Parallel Rust: suona senza esplodere
+OK   preset Full Range: suona senza esplodere
+OK   preset Clean: suona senza esplodere
+OK   preset Reverse Rust: suona senza esplodere
+OK   preset Crumble First: suona senza esplodere
+OK   preset Bite Into Fold: suona senza esplodere
+OK   preset Pipe Grinder: suona senza esplodere
+OK   preset Rust Room: suona senza esplodere
+OK   preset Punch Keeper: suona senza esplodere
+OK   preset Bent Bell: suona senza esplodere
+OK   preset Steel Tank: suona senza esplodere
+OK   preset Pipe Echo: suona senza esplodere
+OK   preset Container: suona senza esplodere
+OK   preset Warehouse: suona senza esplodere
+OK   salvataggio e ricarica del progetto
+OK   funziona in mono
+OK   funziona a trasporto fermo
+OK   ponte web: init
+OK   ponte web: tick con l'ultimo colpo e la ruggine
+OK   ponte web: set di un parametro
+OK   ponte web: messaggio malformato ignorato
+OK   ponte web: cambio preset
+OK   ordine della catena: Classic di default
+OK   ordine: si scrive anche a lettere
+OK   ordine Reverse: suona diverso e non esplode
+OK   ordine: salvato e ricaricato col progetto
+OK   progetti vecchi: l'ordine torna Classic
+OK   progetti della 0.1/0.2: lastra e tubo restano fermi e non scordati
+OK   plugin nuovo: Track 60% e Spread 30%
+TUTTO OK

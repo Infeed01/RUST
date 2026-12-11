@@ -1,0 +1,86 @@
+OK   Rust 0: l'uscita è identica all'ingresso (bit per bit)
+     Rust  15%: volume -0.0 dB, picco 1.00, cambiamento max 5.0 dB
+OK   Rust 15%: niente NaN, volume stabile
+     Rust  30%: volume +0.2 dB, picco 0.99, cambiamento max 5.1 dB
+OK   Rust 30%: niente NaN, volume stabile
+     Rust  50%: volume +0.1 dB, picco 0.99, cambiamento max 5.1 dB
+OK   Rust 50%: niente NaN, volume stabile
+     Rust  70%: volume +0.0 dB, picco 0.99, cambiamento max 5.1 dB
+OK   Rust 70%: niente NaN, volume stabile
+     Rust  85%: volume -0.2 dB, picco 1.00, cambiamento max 5.1 dB
+OK   Rust 85%: niente NaN, volume stabile
+     Rust 100%: volume -0.5 dB, picco 0.99, cambiamento max 5.1 dB
+OK   Rust 100%: niente NaN, volume stabile
+     punch a Rust 100%: correlazione minima 0.80
+OK   a Rust 100% il punch regge
+OK   ogni colpo arrugginisce in modo diverso
+     Age: differenza inizio 0.013, fine 1.656
+OK   Age: parte pulito e arrugginisce battuta dopo battuta
+OK   Age a trasporto fermo non fa niente (Rust 0)
+     Sub Lock 90 Hz: sotto 60 Hz livello -0.1 dB, correlazione 0.986, stereo -34 dB
+OK   Sub Lock: a Rust 100% il sub resta uguale, in fase e mono
+     Sub Lock off  : sotto 60 Hz livello -1.2 dB, correlazione 0.539, stereo -28 dB
+     oxidation volume +0.2 dB, picco 0.99, cambiamento rispetto al pulito -14.1 dB
+OK   modulo oxidation: cambia davvero il suono, volume stabile
+     corrosion volume +0.3 dB, picco 0.99, cambiamento rispetto al pulito -13.2 dB
+OK   modulo corrosion: cambia davvero il suono, volume stabile
+     crumble   volume -0.4 dB, picco 1.00, cambiamento rispetto al pulito -14.4 dB
+OK   modulo crumble: cambia davvero il suono, volume stabile
+     hollow    volume -0.7 dB, picco 1.00, cambiamento rispetto al pulito -15.4 dB
+OK   modulo hollow: cambia davvero il suono, volume stabile
+     fold      volume +0.3 dB, picco 0.99, cambiamento rispetto al pulito -5.2 dB
+OK   modulo fold: cambia davvero il suono, volume stabile
+     bite      volume -0.3 dB, picco 1.00, cambiamento rispetto al pulito -9.6 dB
+OK   modulo bite: cambia davvero il suono, volume stabile
+     rattle    volume -0.4 dB, picco 1.00, cambiamento rispetto al pulito -21.4 dB
+OK   modulo rattle: cambia davvero il suono, volume stabile
+OK   catena completa: volume stabile
+OK   tutti i moduli spenti: il suono passa identico
+OK   ordine: i 5040 ordini si salvano e si rileggono uguali
+OK   ordine: il predefinito è Classic
+     Reverse: differenza da Classic 1.14, volume -0.9 dB
+OK   ordine Reverse: suona diverso da Classic, volume stabile
+OK   ordine non valido: torna a Classic
+     24 ordini a caso: scarto di volume massimo 1.0 dB
+OK   ordini a caso: niente NaN, volume stabile
+     Punch: correlazione attacco 0.587 (Punch 0) -> 0.982 (Punch 100)
+OK   Punch 100: l'attacco del kick resta pulito
+     Room: differenza 0.83, volume -0.5 dB, stereo -12.9 dB
+OK   Room: si sente, allarga lo stereo, il volume resta stabile
+     Room: sub cambiato di -23.3 dB rispetto al sub
+OK   Room: il sub resta asciutto
+     Room tipo 0: volume -0.5 dB, sub cambiato -23.3 dB, diverso dal precedente 1.00
+     Room tipo 1: volume -0.4 dB, sub cambiato -23.8 dB, diverso dal precedente 1.04
+     Room tipo 2: volume -0.4 dB, sub cambiato -20.9 dB, diverso dal precedente 1.09
+     Room tipo 3: volume -0.5 dB, sub cambiato -21.6 dB, diverso dal precedente 1.55
+     Room tipo 4: volume -0.4 dB, sub cambiato -23.0 dB, diverso dal precedente 1.19
+OK   Room: i 5 tipi suonano diversi, volume stabile, sub asciutto
+     Room width: stereo 0% 35.2 dB, 100% 43.3 dB, 200% 46.7 dB (senza Room 35.9 dB)
+OK   Room width: 0% mono, 200% più larga di 100%
+     Room pitch -12 st: volume -0.4 dB, diverso 1.00
+     Room pitch +0 st: volume -0.4 dB, diverso 0.95
+     Room pitch +12 st: volume -0.6 dB, diverso 1.16
+OK   Room pitch: da -12 a +12 suona diverso, volume stabile
+     Track/Spread: scarto di volume massimo 1.0 dB
+OK   Pitch track e Spread: niente NaN, volume stabile
+     Pitch track: picco sui kick che scendono 3.00, kick fermi 1.02, nota a riposo 45.4 Hz
+OK   Pitch track: segue la caduta del kick e torna sulla Key, anche con hat forti
+     Pitch track con hat: dopo 180 ms al massimo 1.02, a 6 ms dal kick almeno 2.35
+OK   Pitch track: gli hat non piegano il metallo, il kick parte subito alto
+     tubo 44100 Hz, key  0: +0.0 cent
+     tubo 44100 Hz, key  5: -4.2 cent
+     tubo 44100 Hz, key 11: -13.9 cent
+     tubo 48000 Hz, key  0: -2.1 cent
+     tubo 48000 Hz, key  5: -3.5 cent
+     tubo 48000 Hz, key 11: -2.1 cent
+     tubo 96000 Hz, key  0: +2.1 cent
+     tubo 96000 Hz, key  5: -5.5 cent
+     tubo 96000 Hz, key 11: -3.5 cent
+FAIL Hollow: il tubo è intonato sulla Key (entro 12 cent) a 44.1, 48 e 96 kHz
+OK   mono (1 canale): funziona, volume stabile
+OK   il risultato non dipende dalla dimensione del blocco
+     fuzz: picco massimo 12.29
+OK   fuzz: niente NaN/Inf con parametri e ingressi estremi
+     CPU: 18x tempo reale
+OK   CPU sotto controllo (le macchine di GitHub sono lente e variabili: qui si cercano solo regressioni gravi)
+1 TEST FALLITI

@@ -1,0 +1,2 @@
+MOTORE=1
+PLUGIN=0
