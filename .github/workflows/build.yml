@@ -51,7 +51,7 @@ jobs:
         run: |
           curl -fsL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip \
             || curl -fsL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
-          unzip -q pv.zip -d pv
+          powershell -NoProfile -Command "Expand-Archive -Path pv.zip -DestinationPath pv -Force"
           set +e
           ./pv/pluginval.exe --strictness-level 5 --skip-gui-tests --validate dist/RUST.vst3 > dist/win-pluginval-vst3.txt 2>&1; A=$?
           ./pv/pluginval.exe --strictness-level 5 --validate dist/RUST.vst3 > dist/win-pluginval-vst3-gui.txt 2>&1; B=$?
