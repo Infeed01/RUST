@@ -100,6 +100,7 @@ public:
         smRoom = std::exp (-1.0 / (sr * 0.03));
         decHeld = std::exp (-1.0 / (sr * 0.03));
         lowDec = std::exp (-1.0 / (sr * 0.05));
+        cGate = 1.0 - std::exp (-2.0 * kPi * 700.0 / sr);
         pAtk = 1.0 - std::exp (-1.0 / (sr * 0.0005)); pRel = 1.0 - std::exp (-1.0 / (sr * 0.002));
         reset();
     }
@@ -117,7 +118,7 @@ public:
         lastKey = -1; lastSub = -1; ratPh = 0; pkRest = pkFull = 0; apMix = 0;
         snapPos = -1;
         fresh = true; pkIn = pkOut = 0;
-        sinceTrig = 1 << 30; sinceKick = 1 << 30; pt = PitchTrack {}; ratioSm = 1; coefCount = 0; lastSpread = -1; lastTrackMult = -1;
+        sinceTrig = 1 << 30; sinceKick = 1 << 30; kickCheck = 0; pt = PitchTrack {}; ratioSm = 1; coefCount = 0; lastSpread = -1; lastTrackMult = -1;
         for (auto& ch : chs) ch.combW = 0;
         for (auto& rm : roomL) std::fill (rm.begin(), rm.end(), 0.0f);
         roomW = 0; for (auto& d : roomLp) d = 0; for (int i = 0; i < 2; ++i) roomHpL[i] = roomHpR[i] = 0;
@@ -547,12 +548,8 @@ private:
         hitVar.fragBias = vary (-0.15, 0.15);
         hitVar.rattleHz = vary (280.0, 650.0);
         // lastra e tubo: partono dal picco di pitch del kick precedente (la misura vera arriva dopo un paio di periodi)
-        // solo se il colpo ha davvero basso (un kick, non un hat o un clap)
-        if (pt.lowEnv > 0.3 * std::max (env, 1.0e-4) && pt.lowEnv > 1.6 * pt.lowAtTrig + 0.01)
-        {
-            if (hitPeakRatio > 1.0) prevPeakRatio = hitPeakRatio;
-            heldRatio = std::max (heldRatio, prevPeakRatio); hitPeakRatio = 1.0; sinceKick = 0;
-        }
+        // partono subito; nei prossimi 8 ms si controlla che il colpo abbia davvero basso (kick), altrimenti si annulla
+        kickCheck = (int) (0.010 * sr);
         // il punch torna pulito: il frammento in corso si chiude subito
         startFragPass();
         snapPos = 0;
@@ -645,13 +642,30 @@ private:
             }
         }
         if (pt.sinceCross > 0.06 * sr) pt.fInst = 0;   // niente onda bassa: niente pitch
-        pt.lowEnv = std::max (std::abs (y), pt.lowEnv * lowDec);
+        // per riconoscere un kick da un hat: quanta energia sotto i 700 Hz (un hat non ne ha)
+        pt.g1 += cGate * (x - pt.g1); pt.g2 += cGate * (pt.g1 - pt.g2);
+        pt.lowEnv = std::max (std::abs (pt.g2), pt.lowEnv * lowDec);
         if (sinceKick < (1 << 30)) ++sinceKick;
         pt.sign = sg;
         const int since = std::min (sinceHit, sinceTrig);
         double meas = 1.0;
         if (pt.fInst > 0 && pt.fSet > 0 && since < (int) (0.45 * sr)) meas = std::clamp (pt.fInst / pt.fSet, 1.0, 3.0);
         if (sinceTrig == 0) { pt.crossSinceTrig = 0; pt.lowAtTrig = pt.lowEnv; }
+        if (kickCheck > 0)
+        {
+            // il metallo sale man mano che sale il basso del colpo: un kick lo porta subito in alto, un hat non lo muove
+            // quanto del colpo nuovo sta sotto i 700 Hz: kick tanto, hat poco
+            const double frac = (pt.lowEnv - pt.lowAtTrig) / std::max (env, 1.0e-4);
+            const double g = std::clamp ((frac - 0.25) / 0.25, 0.0, 1.0);
+            heldRatio = std::max (heldRatio, 1.0 + (prevPeakRatio - 1.0) * g);
+            if (g >= 1.0 && pt.lowEnv > 0.3 * std::max (env, 1.0e-4))
+            {   // è un kick: il suo picco di pitch servirà al prossimo
+                kickCheck = 0;
+                if (hitPeakRatio > 1.0) prevPeakRatio = hitPeakRatio;
+                hitPeakRatio = 1.0; sinceKick = 0;
+            }
+            else --kickCheck;
+        }
         // all'attacco la misura arriva tardi: parte dal picco del kick precedente (solo kick confermati, vedi onHit) e scende
         if (sinceKick < (int) (0.06 * sr)) hitPeakRatio = std::max (hitPeakRatio, meas);
         heldRatio = 1.0 + decHeld * (heldRatio - 1.0);
@@ -761,8 +775,8 @@ private:
     bool spreadOn = false;
     int sinceTrig = 1 << 30, coefCount = 0;
     double ratioSm = 1, lastSpread = -1, lastTrackMult = -1;
-    struct PitchTrack { double lp1 = 0, lp2 = 0, lastCross = -1, sinceCross = 0, fInst = 0, fSet = 0, cand = 1, lowEnv = 0, lowAtTrig = 0; int sign = 0, agree = 0, crossSinceTrig = 0; };
-    int sinceKick = 1 << 30; double lowDec = 0.999;
+    struct PitchTrack { double lp1 = 0, lp2 = 0, lastCross = -1, sinceCross = 0, fInst = 0, fSet = 0, cand = 1, lowEnv = 0, lowAtTrig = 0, g1 = 0, g2 = 0; int sign = 0, agree = 0, crossSinceTrig = 0; };
+    int sinceKick = 1 << 30, kickCheck = 0; double lowDec = 0.999, cGate = 0.09;
     PitchTrack pt;
     // Room: FDN a 4 linee (Hadamard), corta e brillante, solo sulla banda che arrugginisce
     static constexpr int kRoomLines = 4;
