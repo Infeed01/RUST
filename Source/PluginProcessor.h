@@ -49,7 +49,7 @@ private:
     std::atomic<float>* pRust = nullptr; std::atomic<float>* pAge = nullptr; std::atomic<float>* pAgeBars = nullptr;
     std::atomic<float>* pKey = nullptr;  std::atomic<float>* pMix = nullptr; std::atomic<float>* pOut = nullptr;
     std::atomic<float>* pSub = nullptr; std::atomic<float>* pOrder = nullptr;
-    std::atomic<float>* pTrack = nullptr; std::atomic<float>* pSpread = nullptr; std::atomic<float>* pPunch = nullptr; std::atomic<float>* pRoom = nullptr; std::atomic<float>* pRoomType = nullptr;
+    std::atomic<float>* pTrack = nullptr; std::atomic<float>* pSpread = nullptr; std::atomic<float>* pPunch = nullptr; std::atomic<float>* pRoom = nullptr; std::atomic<float>* pRoomType = nullptr; std::atomic<float>* pRoomWidth = nullptr; std::atomic<float>* pRoomPitch = nullptr;
     std::array<std::atomic<float>*, rust::kMods> pOn {}, pAmt {};
     rust::Engine engine;
     double lastBpm = 140.0;

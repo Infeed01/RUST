@@ -262,6 +262,25 @@ int main (int argc, char** argv)
             }
             check (okT, "Room: i 5 tipi suonano diversi, volume stabile, sub asciutto");
         }
+        // Room width e Room pitch
+        {
+            auto sideE = [&] (const std::vector<float>& A, const std::vector<float>& B) { double sd = 0; for (size_t i = (size_t) (2 * bar); i < A.size(); ++i) sd += std::pow (A[i] - B[i], 2.0); return sd; };
+            double sw[3]; int k = 0;
+            for (float w : { 0.0f, 1.0f, 2.0f }) { auto q = rm; q.roomWidth = w; render (e, q, loop, L, R); sw[k++] = sideE (L, R); }
+            std::printf ("     Room width: stereo 0%% %.1f dB, 100%% %.1f dB, 200%% %.1f dB (senza Room %.1f dB)\n", 10 * std::log10 (sw[0]), 10 * std::log10 (sw[1]), 10 * std::log10 (sw[2]), 10 * std::log10 (side0));
+            check (std::abs (10 * std::log10 (sw[0] / side0)) < 1.5 && sw[2] > 1.5 * sw[1] && sw[1] > 2.0 * sw[0], "Room width: 0% mono, 200% più larga di 100%");
+            bool okP = true; std::vector<float> L0p;
+            for (float st : { -12.0f, 0.0f, 12.0f })
+            {
+                auto q = rm; q.roomPitch = st; q.roomType = 1; render (e, q, loop, L, R);
+                bool fin = true; for (size_t i = 0; i < L.size(); ++i) fin &= std::isfinite (L[i]) && std::isfinite (R[i]);
+                const double dbP = 20 * std::log10 (rms (L, (size_t) (2 * bar), L.size()) / rms (loop.L, (size_t) (2 * bar), L.size()));
+                const double dP = L0p.empty() ? 1.0 : maxDiff (L, L0p, (size_t) (2 * bar), L.size());
+                std::printf ("     Room pitch %+.0f st: volume %+.1f dB, diverso %.2f\n", st, dbP, dP);
+                okP &= fin && std::abs (dbP) < 3.0 && dP > 0.02; L0p = L;
+            }
+            check (okP, "Room pitch: da -12 a +12 suona diverso, volume stabile");
+        }
         bool ok = true; double worst = 0;
         for (float tr : { 0.0f, 1.0f }) for (float sp : { 0.0f, 1.0f })
         {
@@ -376,7 +395,7 @@ int main (int argc, char** argv)
         bool ok = true; double pk = 0;
         for (int round = 0; round < 30; ++round)
         {
-            rust::Params p; p.rust = U (rng); p.age = U (rng); p.ageBars = 1 + (int) (U (rng) * 64); p.mix = U (rng); p.outDb = -12 + 24 * U (rng); p.keyHz = 30 + 900 * U (rng); p.subLockHz = U (rng) < 0.3 ? 0.0f : 60.0f + 60.0f * U (rng); for (auto& o : p.on) o = U (rng) < 0.6f; for (auto& a : p.amt) a = U (rng); p.order = rust::indexToOrder ((int) (U (rng) * rust::kNumOrders)); p.track = U (rng); p.spread = U (rng); p.punch = U (rng); p.room = U (rng); p.roomType = (int) (U (rng) * 5) % 5;
+            rust::Params p; p.rust = U (rng); p.age = U (rng); p.ageBars = 1 + (int) (U (rng) * 64); p.mix = U (rng); p.outDb = -12 + 24 * U (rng); p.keyHz = 30 + 900 * U (rng); p.subLockHz = U (rng) < 0.3 ? 0.0f : 60.0f + 60.0f * U (rng); for (auto& o : p.on) o = U (rng) < 0.6f; for (auto& a : p.amt) a = U (rng); p.order = rust::indexToOrder ((int) (U (rng) * rust::kNumOrders)); p.track = U (rng); p.spread = U (rng); p.punch = U (rng); p.room = U (rng); p.roomType = (int) (U (rng) * 5) % 5; p.roomWidth = 2 * U (rng); p.roomPitch = -12 + 24 * U (rng);
             std::vector<float> A ((size_t) SR * 2), B ((size_t) SR * 2);
             for (size_t i = 0; i < A.size(); ++i) { A[i] = (U (rng) - 0.5f) * (round % 4 == 0 ? 8.0f : 1.0f); B[i] = A[i]; }
             if (round % 5 == 0) { A[500] = NAN; A[900] = INFINITY; }

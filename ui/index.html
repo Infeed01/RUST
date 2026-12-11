@@ -180,7 +180,7 @@ function setIdx(id,i){const p=PR[id];if(!p)return;const N=p.choices.length;i=((i
 function refresh(id){for(const u of ups)u(id)}
 
 // ================= testi =================
-const LABEL={subLock:"Sub lock",mod_ox:"Oxidation",mod_co:"Corrosion",mod_cr:"Crumble",mod_hollow:"Hollow",mod_fold:"Fold",mod_bite:"Bite",mod_rattle:"Rattle",rust:"Rust",age:"Age",ageBars:"Age length",key:"Key",mix:"Mix",output:"Output",preset:"Preset",display:"Last hit",rustNow:"Rust now",stages:"Stages",order:"Chain order",chainDice:"Random order",track:"Pitch track",spread:"Spread",punch:"Punch",room:"Room",roomType:"Room type"};
+const LABEL={subLock:"Sub lock",mod_ox:"Oxidation",mod_co:"Corrosion",mod_cr:"Crumble",mod_hollow:"Hollow",mod_fold:"Fold",mod_bite:"Bite",mod_rattle:"Rattle",rust:"Rust",age:"Age",ageBars:"Age length",key:"Key",mix:"Mix",output:"Output",preset:"Preset",display:"Last hit",rustNow:"Rust now",stages:"Stages",order:"Chain order",chainDice:"Random order",track:"Pitch track",spread:"Spread",punch:"Punch",room:"Room",roomType:"Room type",roomWidth:"Room width",roomPitch:"Room pitch"};
 const HELP={
  rust:"The macro. It pushes every module that is switched on, each one in its own zone of the knob (shown on the right): OXIDATION, CORROSION and CRUMBLE are the three stages of rust; HOLLOW, FOLD, BITE and RATTLE are extra colours you can switch on. The punch always stays standing, the sub stays clean (Sub lock) and the volume stays the same while you turn it.",
  age:"Makes the kick rust by itself over the length you choose, more and more, then it starts again: a build-up toward the drop for free. 0% = only the Rust knob. Works while the project plays.",
@@ -204,6 +204,8 @@ const HELP={
  spread:"Bent metal: every resonance gets a twin slightly out of tune (up to 28 cents), left and right in opposite directions. It beats and moves like a real warped sheet. 0% = one clean resonance.",
  punch:"How much of the attack stays clean before the rust starts (from 8 to 30 ms, longer as you turn it). 0% = the rust hits the attack too. Turn it up when you push Rust hard but want the kick to keep cutting.",
  roomType:"The kind of metal space: METAL (short, bright, a bit clangy), TANK (a steel cistern, dark and long), PIPE (a narrow tube, a whistling metal echo), CONTAINER (tiny and banging), WAREHOUSE (a big shed, wide). Click to pick from the list. Every type grows and lasts longer as Rust goes up; the sub always stays dry.",
+ roomWidth:"How wide the Room is in stereo: 0% = mono (all in the middle), 100% = normal, 200% = very wide. Only the room moves, the kick stays in the centre. Double-click to go back to 100%.",
+ roomPitch:"Tunes the Room's metal: up makes the space smaller and higher, down makes it bigger and lower (from -12 to +12 semitones). When you move it the room glides, like bending a sheet of metal. Double-click to go back to 0.",
  room:"A small metal room on the rusted part only: short, bright, a bit clangy. It grows and lasts longer as Rust goes up. Under 200 Hz nothing goes in, so the sub stays dry.",
  chainDice:"A random order of the modules. Keep clicking until one bites.",
  mod_rattle:"RATTLE · enters from 25 to 90%. A loose bolt: a buzz that only appears on the peaks of the hit, like a speaker with a part vibrating."};
@@ -331,7 +333,10 @@ function hbar(parent,x,y,w,id){const d=document.createElement("div");d.className
  const end=()=>{if(dragId===id){dragId=null;send({t:"end",id})}};sl.addEventListener("pointerup",end);sl.addEventListener("pointercancel",end);
  sl.addEventListener("dblclick",()=>{gesture(id,()=>setN(id,PR[id].def));upd()});
  d.addEventListener("pointerenter",()=>setKb(id,d));d.addEventListener("pointerleave",()=>clearKb(d));
- const upd=()=>{const n=PR[id]?PR[id].n:0;b.style.width=(n*100).toFixed(1)+"%";val.textContent=Math.round(n*100)+"%"};
+ const bip=PR[id]&&PR[id].min<0;
+ const upd=()=>{const p=PR[id],n=p?p.n:0;
+  if(bip){const c=(0-p.min)/(p.max-p.min);b.style.left=(Math.min(n,c)*100).toFixed(1)+"%";b.style.width=(Math.abs(n-c)*100).toFixed(1)+"%"}else b.style.width=(n*100).toFixed(1)+"%";
+  val.textContent=id==="roomPitch"?((p.v>0.05?"+":"")+p.v.toFixed(1)+" st"):id==="roomWidth"?Math.round(p.v)+"%":Math.round(n*100)+"%"};
  ups.push(ch=>{if(ch===id||ch==="*")upd()});upd();return d}
 function chainSel(parent,x,y){const d=document.createElement("div");d.className="chainsel";d.style.left=x+"px";d.style.top=y+"px";
  d.innerHTML=`<div class="lcdl" style="top:-13px;left:2px">Chain order</div><div class="lcd" data-pid="order" style="min-width:214px;width:214px"><button aria-label="Previous">◀</button><span class="dd"></span><button aria-label="Next">▶</button></div><button class="dice" data-pid="chainDice" aria-label="Random order">⚄</button>`;parent.appendChild(d);
@@ -361,7 +366,9 @@ function build(init){
  lcdSel(K,24,66,120,"subLock","Sub lock");lcdSel(K,166,66,110,"key","Key");
  hbar(K,24,112,252,"track");hbar(K,24,160,252,"spread");
  const O=plate(934,300,274,452,"Finish","out");
- knob(O,"punch",30,50);knob(O,"room",148,50);lcdSel(O,140,186,112,"roomType","Room type");knob(O,"mix",30,250);knob(O,"output",148,250);
+ knob(O,"punch",30,46);knob(O,"room",148,46);lcdSel(O,24,182,204,"roomType","Room type");
+ hbar(O,24,222,226,"roomWidth");hbar(O,24,262,226,"roomPitch");
+ knob(O,"mix",30,308);knob(O,"output",148,308);
  const pn=document.getElementById("pName"),pl=document.getElementById("presetLcd");
  const pick=i=>{program=(i+PRESETS.length)%PRESETS.length;send({t:"preset",i:program});pn.textContent=(PRESETS[program]||"").toUpperCase()};
  document.getElementById("pPrev").onclick=()=>pick(program-1);document.getElementById("pNext").onclick=()=>pick(program+1);
@@ -532,8 +539,8 @@ function demo(){
  F("rust","Rust",0,100,62);F("age","Age",0,100,0);C("ageBars","Age Length",["4 Bars","8 Bars","16 Bars","32 Bars","64 Bars"],2);
  C("key","Key",["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"],5);C("subLock","Sub Lock",["Off","60 Hz","90 Hz","120 Hz"],2);
  ["ox","co","cr","hollow","fold","bite","rattle"].forEach((m,i)=>{P.push({id:"on_"+m,name:m,type:"bool",min:0,max:1,v:i<3||i==5?1:0,n:i<3||i==5?1:0,def:0,text:""});F("amt_"+m,m,0,100,i==1?70:100)});
- F("order","Chain Order",0,5039,ordToIdx(fromKey("OHFBCTR")),"");F("track","Pitch Track",0,100,60);F("spread","Spread",0,100,30);F("punch","Punch",0,100,0);F("room","Room",0,100,0);C("roomType","Room Type",["Metal","Tank","Pipe","Container","Warehouse"],0);F("mix","Mix",0,100,100);F("output","Output",-24,12,0,"0.0 dB");
- build({params:P,presets:["INFEED Rust","Light Oxide","Corroded","Crumbling","Full Chain","Hollow Pipe","Folded Steel","Rattle & Bite","Rust Build 16","Rust Build 32","Parallel Rust","Full Range","Clean","Reverse Rust","Crumble First","Bite Into Fold","Pipe Grinder","Rust Room","Punch Keeper","Bent Bell","Steel Tank","Pipe Echo","Container","Warehouse"],program:0,version:"0.4.0"});
+ F("order","Chain Order",0,5039,ordToIdx(fromKey("OHFBCTR")),"");F("track","Pitch Track",0,100,60);F("spread","Spread",0,100,30);F("punch","Punch",0,100,0);F("room","Room",0,100,0);C("roomType","Room Type",["Metal","Tank","Pipe","Container","Warehouse"],0);F("roomWidth","Room Width",0,200,100);F("roomPitch","Room Pitch",-12,12,0);F("mix","Mix",0,100,100);F("output","Output",-24,12,0,"0.0 dB");
+ build({params:P,presets:["INFEED Rust","Light Oxide","Corroded","Crumbling","Full Chain","Hollow Pipe","Folded Steel","Rattle & Bite","Rust Build 16","Rust Build 32","Parallel Rust","Full Range","Clean","Reverse Rust","Crumble First","Bite Into Fold","Pipe Grinder","Rust Room","Punch Keeper","Bent Bell","Steel Tank","Pipe Echo","Container","Warehouse"],program:0,version:"0.5.0"});
  let h=0;setInterval(()=>{const r=V("rust")/100,si=[],so=[];for(let i=0;i<300;i++){const e=0.8*Math.exp(-i/160);si.push(e);
    const crumb=r>0.6&&i>22&&Math.random()<(r-0.6)*1.2?0.1:1;so.push(Math.min(0.85,e*(1+r*0.6)*crumb*(1-r*0.25*Math.random())))}
   onTick({bpm:140,rust:r,hits:h++,si,so})},430)}

@@ -32,7 +32,9 @@ struct Params
     float  spread     = 0.3f;     // 0..1: metallo deformato, risonanze doppie leggermente scordate (anche in stereo)
     float  punch      = 0.0f;     // 0..1: quanto attacco del kick resta pulito (prima della ruggine)
     float  room       = 0.0f;
-    int    roomType   = 0;        // 0 Metal, 1 Tank, 2 Pipe, 3 Container, 4 Warehouse     // 0..1: piccola stanza di metallo sulla parte arrugginita (il sub resta asciutto)
+    int    roomType   = 0;        // 0 Metal, 1 Tank, 2 Pipe, 3 Container, 4 Warehouse
+    float  roomWidth  = 1.0f;     // 0 = Room mono, 1 = normale, 2 = larghissima
+    float  roomPitch  = 0.0f;     // semitoni (-12..+12): accorda le risonanze della stanza (linee più corte = più acuta)     // 0..1: piccola stanza di metallo sulla parte arrugginita (il sub resta asciutto)
     float  subLockHz  = 90.0f;    // sotto questa frequenza il kick resta pulito, in fase e mono (0 = off)
     float  rust       = 0.0f;     // 0..1
     float  age        = 0.0f;     // 0..1: quanta ruggine in più arriva da sola lungo ageBars
@@ -90,7 +92,7 @@ public:
         det.prepare (sr);
         det.setSensitivity (0.5f);
         snapBin = std::max (1, (int) (sr * 0.001));
-        roomSize = 1; while (roomSize < (int) (0.0671 * 1.35 * sr) + 16) roomSize <<= 1;
+        roomSize = 1; while (roomSize < (int) (0.0671 * 1.35 * 2.0 * sr) + 16) roomSize <<= 1;   // ×2: Room pitch fino a -12
         roomMask = roomSize - 1;
         for (auto& r : roomL) r.assign ((size_t) roomSize, 0.0f);
         // coefficienti fissi che dipendono dal sample rate (stesso suono a 44.1, 48, 96, 192 kHz)
@@ -100,6 +102,7 @@ public:
         for (int t = 0; t < kRoomTypes; ++t) cRoomLpT[t] = 1.0 - std::exp (-2.0 * kPi * kRoom[t].lpHz / sr);
         cCombLp = 1.0 - std::exp (-2.0 * kPi * 4570.0 / sr);
         smRoom = std::exp (-1.0 / (sr * 0.03));
+        smPitch = std::exp (-1.0 / (sr * 0.06)); smW = std::exp (-1.0 / (sr * 0.03));
         decHeld = std::exp (-1.0 / (sr * 0.03));
         lowDec = std::exp (-1.0 / (sr * 0.05));
         cGate = 1.0 - std::exp (-2.0 * kPi * 700.0 / sr);
@@ -124,7 +127,7 @@ public:
         for (auto& ch : chs) ch.combW = 0;
         for (auto& rm : roomL) std::fill (rm.begin(), rm.end(), 0.0f);
         roomW = 0; for (auto& d : roomLp) d = 0; for (int i = 0; i < 2; ++i) roomHpL[i] = roomHpR[i] = 0;
-        roomAmtSm = 0; pWsm = 0; lastRoomType = -1; prevPeakRatio = heldRatio = hitPeakRatio = 1;
+        roomAmtSm = 0; pWsm = 0; lastRoomType = -1; roomPitchSm = std::exp2 (-(double) p.roomPitch / 12.0); roomWidth = p.roomWidth; prevPeakRatio = heldRatio = hitPeakRatio = 1;
     }
 
     void setParams (const Params& np)
@@ -137,6 +140,7 @@ public:
         p.track = std::clamp (p.track, 0.0f, 1.0f); p.spread = std::clamp (p.spread, 0.0f, 1.0f);
         p.punch = std::clamp (p.punch, 0.0f, 1.0f); p.room = std::clamp (p.room, 0.0f, 1.0f);
         p.roomType = std::clamp (p.roomType, 0, kRoomTypes - 1);
+        p.roomWidth = std::clamp (p.roomWidth, 0.0f, 2.0f); p.roomPitch = std::clamp (p.roomPitch, -12.0f, 12.0f);
         bool seen[kMods] {}; bool ok = true;
         for (int m : p.order) { if (m < 0 || m >= kMods || seen[m]) { ok = false; break; } seen[m] = true; }
         if (! ok) p.order = Params {}.order;
@@ -392,6 +396,7 @@ public:
             {
                 if (! roomWasOn) { for (auto& rm : roomL) std::fill (rm.begin(), rm.end(), 0.0f); for (auto& d : roomLp) d = 0; for (int i = 0; i < 2; ++i) roomHpL[i] = roomHpR[i] = 0; roomAmtSm = 0; roomWasOn = true; }
                 const double amtT = p.room * (0.35 + 0.65 * smoothstep (0.1, 0.8, r));
+                roomWidth = (double) p.roomWidth + smW * (roomWidth - (double) p.roomWidth);
                 roomAmtSm = amtT + smRoom * (roomAmtSm - amtT);
                 const double amt = roomAmtSm;
                 double inL = wet[0], inR = c > 1 ? wet[1] : wet[0];
@@ -399,7 +404,13 @@ public:
                 double oL = 0, oR = 0;
                 const auto& rt = kRoom[p.roomType];
                 if (p.roomType != lastRoomType) { lastRoomType = p.roomType; cRoomLp = cRoomLpT[p.roomType]; }
-                roomRun (inL * 0.35, inR * 0.35, rt.size0 + rt.sizeR * r, rt.t0 + rt.tR * r, rt.ms, oL, oR);
+                // Room pitch: le linee si allungano/accorciano con una scivolata di 60 ms (niente scatti, un piccolo glide)
+                const double pScale = std::exp2 (-(double) p.roomPitch / 12.0);
+                roomPitchSm = pScale + smPitch * (roomPitchSm - pScale);
+                roomRun (inL * 0.35, inR * 0.35, (rt.size0 + rt.sizeR * r) * roomPitchSm, rt.t0 + rt.tR * r, rt.ms, oL, oR);
+                // Room width: allarga o stringe solo la stanza (mid/side), il kick resta dov'è
+                const double wd = roomWidth + 0.0;
+                { const double mR = 0.5 * (oL + oR), sR = 0.5 * (oL - oR) * wd; oL = mR + sR; oR = mR - sR; }
                 const double gOut = 1.6 * rt.gain;
                 if (c > 1) { wet[0] += amt * gOut * oL; wet[1] += amt * gOut * oR; }
                 else wet[0] += amt * 0.5 * gOut * (oL + oR);
@@ -795,6 +806,7 @@ private:
         { { 31.7, 41.3, 53.9, 67.1 }, 0.9, 0.4, 1.20, 1.80, 4500.0, 1.0 } };  // Warehouse: capannone, ampio
     double cRoomLpT[kRoomTypes] {};
     int lastRoomType = -1;
+    double roomPitchSm = 1.0, roomWidth = 1.0, smPitch = 0.999, smW = 0.999;
     std::array<std::vector<float>, kRoomLines> roomL;
     int roomSize = 4096, roomMask = 4095;
     bool roomWasOn = false;

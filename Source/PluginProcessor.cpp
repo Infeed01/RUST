@@ -37,6 +37,9 @@ AudioProcessorValueTreeState::ParameterLayout RustProcessor::createLayout()
     p.push_back (std::make_unique<F> (ParameterID { "punch", 3 }, "Punch", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, pct));
     p.push_back (std::make_unique<F> (ParameterID { "room", 3 }, "Room", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, pct));
     p.push_back (std::make_unique<C> (ParameterID { "roomType", 4 }, "Room Type", StringArray { "Metal", "Tank", "Pipe", "Container", "Warehouse" }, 0));
+    p.push_back (std::make_unique<F> (ParameterID { "roomWidth", 5 }, "Room Width", NormalisableRange<float> (0.0f, 200.0f, 0.1f), 100.0f, pct));
+    p.push_back (std::make_unique<F> (ParameterID { "roomPitch", 5 }, "Room Pitch", NormalisableRange<float> (-12.0f, 12.0f, 0.01f), 0.0f,
+        A().withLabel ("st").withStringFromValueFunction ([] (float v, int) { return (v > 0.005f ? "+" : "") + String (v, 1) + " st"; })));
     for (int m = 0; m < rust::kMods; ++m)
     {
         p.push_back (std::make_unique<AudioParameterBool> (ParameterID { String ("on_") + kModIds[m], 1 }, String (kModNames[m]) + " On", m < 3));
@@ -79,6 +82,7 @@ RustProcessor::RustProcessor()
     pOrder = apvts.getRawParameterValue ("order");
     pTrack = apvts.getRawParameterValue ("track"); pSpread = apvts.getRawParameterValue ("spread");
     pPunch = apvts.getRawParameterValue ("punch"); pRoom = apvts.getRawParameterValue ("room"); pRoomType = apvts.getRawParameterValue ("roomType");
+    pRoomWidth = apvts.getRawParameterValue ("roomWidth"); pRoomPitch = apvts.getRawParameterValue ("roomPitch");
     for (int m = 0; m < rust::kMods; ++m)
     {
         pOn[(size_t) m] = apvts.getRawParameterValue (String ("on_") + kModIds[m]);
@@ -123,7 +127,7 @@ void RustProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
     p.subLockHz = kSubHz[jlimit (0, 3, (int) pSub->load())];
     for (int m = 0; m < rust::kMods; ++m) { p.on[(size_t) m] = pOn[(size_t) m]->load() > 0.5f; p.amt[(size_t) m] = pAmt[(size_t) m]->load() * 0.01f; }
     p.track = pTrack->load() * 0.01f; p.spread = pSpread->load() * 0.01f;
-    p.punch = pPunch->load() * 0.01f; p.room = pRoom->load() * 0.01f; p.roomType = (int) pRoomType->load();
+    p.punch = pPunch->load() * 0.01f; p.room = pRoom->load() * 0.01f; p.roomType = (int) pRoomType->load(); p.roomWidth = pRoomWidth->load() * 0.01f; p.roomPitch = pRoomPitch->load();
     p.order = rust::indexToOrder ((int) std::lround (pOrder->load()));
     p.mix = pMix->load() * 0.01f;
     p.outDb = pOut->load();
@@ -195,7 +199,7 @@ const std::vector<RustProcessor::Preset>& RustProcessor::factoryPresets()
     auto pr = [ord] (float rust, float age, float bars, float mix, const char* mods, float sub = 2, const char* order = "OHFBCTR")
     {
         V v { { "rust", rust }, { "age", age }, { "ageBars", bars }, { "mix", mix }, { "output", 0 }, { "subLock", sub }, { "order", ord (order) },
-             { "track", 60 }, { "spread", 30 }, { "punch", 0 }, { "room", 0 }, { "roomType", 0 } };
+             { "track", 60 }, { "spread", 30 }, { "punch", 0 }, { "room", 0 }, { "roomType", 0 }, { "roomWidth", 100 }, { "roomPitch", 0 } };
         for (int m = 0; m < rust::kMods; ++m)
         {
             v.push_back ({ String ("on_") + kModIds[m], mods[m] == '1' ? 1.0f : 0.0f });
