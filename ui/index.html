@@ -105,6 +105,11 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
 .mod .gp s{text-decoration:none;font-size:9px;letter-spacing:-1px;line-height:1;opacity:.8}
 .mod.drag{z-index:5;box-shadow:0 8px 22px #000,0 0 0 1px var(--c);transition:none;cursor:grabbing}
 .mod.drag .gp{cursor:grabbing}
+.hb{position:absolute;height:40px}
+.hb .lab{position:absolute;left:0;top:0;font:600 11px Oswald;letter-spacing:.08em;text-transform:uppercase;color:#cfc6b4}
+.hb .val{position:absolute;right:0;top:0;font:11px "Share Tech Mono";color:#ffb39f}
+.hb .sl{position:absolute;left:0;right:0;top:20px;height:9px;border-radius:4px;background:#120605;border:1px solid #000;box-shadow:inset 0 1px 3px #000;cursor:ew-resize;touch-action:none}
+.hb .sl b{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:linear-gradient(90deg,#8a2a10,#ff8a3a);box-shadow:0 0 8px rgba(255,120,50,.6)}
 .chainsel{position:absolute;display:flex;align-items:center;gap:8px}
 .chainsel .lcd{font-size:14px;padding:5px 10px}
 .dice{all:unset;cursor:pointer;width:30px;height:28px;border-radius:5px;background:#120605;border:1px solid #000;color:#ff8a6a;font-size:17px;display:flex;align-items:center;justify-content:center}
@@ -117,7 +122,7 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
 .mod .sl{position:absolute;left:26px;right:52px;bottom:9px;height:8px;border-radius:4px;background:#2a0c09;cursor:ew-resize;touch-action:none}
 .mod .sl u{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:linear-gradient(90deg,#5a1a08,var(--c));opacity:.45}
 .mod .sl b{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:linear-gradient(90deg,#8a2a10,var(--c));box-shadow:0 0 8px var(--c)}
-.mod .av{position:absolute;right:8px;bottom:5px;font:11px "Share Tech Mono";color:#ffb39f;cursor:text}
+.mod .av{position:absolute;right:8px;bottom:5px;font:11px "Share Tech Mono";color:#ffb39f}
 .mod:not(.on) .sl,.mod:not(.on) .av{opacity:.35}
 /* RUST: manopola grande e stadi */
 .knob.big{width:300px}
@@ -175,7 +180,7 @@ function setIdx(id,i){const p=PR[id];if(!p)return;const N=p.choices.length;i=((i
 function refresh(id){for(const u of ups)u(id)}
 
 // ================= testi =================
-const LABEL={subLock:"Sub lock",mod_ox:"Oxidation",mod_co:"Corrosion",mod_cr:"Crumble",mod_hollow:"Hollow",mod_fold:"Fold",mod_bite:"Bite",mod_rattle:"Rattle",rust:"Rust",age:"Age",ageBars:"Age length",key:"Key",mix:"Mix",output:"Output",preset:"Preset",display:"Last hit",rustNow:"Rust now",stages:"Stages",order:"Chain order",chainDice:"Random order"};
+const LABEL={subLock:"Sub lock",mod_ox:"Oxidation",mod_co:"Corrosion",mod_cr:"Crumble",mod_hollow:"Hollow",mod_fold:"Fold",mod_bite:"Bite",mod_rattle:"Rattle",rust:"Rust",age:"Age",ageBars:"Age length",key:"Key",mix:"Mix",output:"Output",preset:"Preset",display:"Last hit",rustNow:"Rust now",stages:"Stages",order:"Chain order",chainDice:"Random order",track:"Pitch track",spread:"Spread",punch:"Punch",room:"Room"};
 const HELP={
  rust:"The macro. It pushes every module that is switched on, each one in its own zone of the knob (shown on the right): OXIDATION, CORROSION and CRUMBLE are the three stages of rust; HOLLOW, FOLD, BITE and RATTLE are extra colours you can switch on. The punch always stays standing, the sub stays clean (Sub lock) and the volume stays the same while you turn it.",
  age:"Makes the kick rust by itself over the length you choose, more and more, then it starts again: a build-up toward the drop for free. 0% = only the Rust knob. Works while the project plays.",
@@ -183,18 +188,22 @@ const HELP={
  key:"Note the steel plate rings on (Oxidation). Set it to the key of your track so the metal stays in tune, like Key in BOUNCE.",
  mix:"Blend between the clean kick and the rusted one. Around 40-60% = parallel rust: the clean kick under, the rust on top.",
  output:"Output volume. Usually you don't need it: RUST keeps the level of the clean kick.",
- preset:"Factory presets: INFEED Rust (start here), Light Oxide, Corroded, Crumbling, Full Chain (every module), Hollow Pipe, Folded Steel, Rattle & Bite, Rust Build 16/32 (Age does the work), Parallel Rust, Full Range (no Sub lock), Clean, then Reverse Rust, Crumble First, Bite Into Fold, Pipe Grinder (these four change the chain order). Click the name for the list.",
+ preset:"Factory presets: INFEED Rust (start here), Light Oxide, Corroded, Crumbling, Full Chain (every module), Hollow Pipe, Folded Steel, Rattle & Bite, Rust Build 16/32 (Age does the work), Parallel Rust, Full Range (no Sub lock), Clean, then Reverse Rust, Crumble First, Bite Into Fold, Pipe Grinder (these four change the chain order), Rust Room, Punch Keeper, Bent Bell. Click the name for the list.",
  display:"The last hit: in grey the clean kick, in colour what comes out of RUST.",
  rustNow:"How rusted the kick is right now (Rust + Age).",
  stages:"The three stages of rust and how much of each is in the sound right now.",
  subLock:"Below this frequency the kick stays exactly yours: clean, in phase and mono. The rust only works above it, so even at 100% the sub holds in the club. Off = the rust eats the whole kick, sub included.",
- mod_ox:"OXIDATION · enters from 0 to 35% of Rust. Dull metal: the highs fade, warm asymmetric saturation, a steel plate tuned on Key ringing under the hit. Click the name to switch it on/off, drag the bar to set how much the Rust knob pushes it, drag the number on the left to move it in the chain.",
+ mod_ox:"OXIDATION · enters from 0 to 35% of Rust. Dull metal: the highs fade, warm asymmetric saturation, a rusty bell-plate tuned on Key ringing under the hit (it follows the kick with Pitch track, it bends with Spread). Click the name to switch it on/off, drag the bar to set how much the Rust knob pushes it, drag the number on the left to move it in the chain.",
  mod_co:"CORROSION · enters from 28 to 68%. Pitted surface: micro-holes in the waveform, rough distortion (half soft, half hard), grain that breathes with the hit.",
  mod_cr:"CRUMBLE · enters from 60 to 100%. After the punch the tail breaks into pieces (holes, repeats, pieces sinking) with a bitcrush that changes on every hit. The first 22 ms of each kick never crumble.",
- mod_hollow:"HOLLOW · enters from 5 to 60%. A rusty pipe: a comb resonator tuned on Key (one octave up). Hollow, metallic, tonal.",
+ mod_hollow:"HOLLOW · enters from 5 to 60%. A rusty pipe: a stiff metal tube tuned on Key (one octave up), its overtones stretched like real metal. It follows the kick with Pitch track. Hollow, metallic, tonal.",
  mod_fold:"FOLD · enters from 15 to 80%. Bent sheet metal: a sine wavefolder that opens bright metallic harmonics, cleaner than a clipper.",
  mod_bite:"BITE · enters from 35 to 100%. A rectifier: adds the octave above and bites. Gnarly, very hardtechno.",
  order:"The order the modules hit the kick, top to bottom. The same modules sound very different in another order: a fold after the corrosion bends the grit, a crumble first breaks the kick before everything else distorts the pieces. Drag a module by its number to move it, or pick a ready order here: CLASSIC (the original), REVERSE, CRUMBLE FIRST, BITE INTO FOLD, GRINDER. CUSTOM = an order you made by hand.",
+ track:"The plate (Oxidation) and the pipe (Hollow) ring on Key. With Pitch track they also fall with the kick: when the kick's pitch drops, the metal drops with it, so it sticks to the kick instead of floating on top. 0% = fixed on Key.",
+ spread:"Bent metal: every resonance gets a twin slightly out of tune (up to 28 cents), left and right in opposite directions. It beats and moves like a real warped sheet. 0% = one clean resonance.",
+ punch:"How much of the attack stays clean before the rust starts (from 8 to 30 ms, longer as you turn it). 0% = the rust hits the attack too. Turn it up when you push Rust hard but want the kick to keep cutting.",
+ room:"A small metal room on the rusted part only: short, bright, a bit clangy. It grows and lasts longer as Rust goes up. Under 200 Hz nothing goes in, so the sub stays dry.",
  chainDice:"A random order of the modules. Keep clicking until one bites.",
  mod_rattle:"RATTLE · enters from 25 to 90%. A loose bolt: a buzz that only appears on the peaks of the hit, like a speaker with a part vibrating."};
 // ================= knob (stesso sprite Blender di FORGE KICK) =================
@@ -305,13 +314,24 @@ function buildMods(R){const box=document.createElement("div");box.className="mod
    const to=Math.max(0,Math.min(rows.length-1,slot+Math.round(dy/step)));
    rows.forEach((r,i)=>{if(r===d)return;let sh=0;if(slot<to&&i>slot&&i<=to)sh=-56;else if(slot>to&&i<slot&&i>=to)sh=56;r.style.transform=sh?`translateY(${sh}px)`:""});
    d.style.transform=`translateY(${dy/scale}px)`;d._to=to});
-  const drop=e=>{if(!d.classList.contains("drag"))return;d.classList.remove("drag");dragId=null;rows.forEach(r=>r.style.transform="");
-   const to=d._to==null?slot:d._to;d._to=null;if(to===slot){layoutMods();return}
+  const finish=commit=>{if(!d.classList.contains("drag"))return;d.classList.remove("drag");dragId=null;rows.forEach(r=>r.style.transform="");d.style.transform="";
+   const to=d._to==null?slot:d._to;d._to=null;if(!commit||to===slot){layoutMods();return}
    const o=curOrder(),mi=MODS.indexOf(m),cur=o.indexOf(mi);o.splice(cur,1);o.splice(to,0,mi);setOrder(o)};
-  gp.addEventListener("pointerup",drop);gp.addEventListener("pointercancel",drop);
+  gp.addEventListener("pointerup",()=>finish(true));gp.addEventListener("pointercancel",()=>finish(false));gp.addEventListener("lostpointercapture",()=>finish(false));
   return d});
  ups.push(ch=>{if(ch==="order"||ch==="*")layoutMods()})}
 function layoutMods(){if(!modBox)return;const o=curOrder();o.forEach((mi,pos)=>{const d=modEls[mi];modBox.appendChild(d);d.querySelector(".no").textContent=pos+1})}
+function hbar(parent,x,y,w,id){const d=document.createElement("div");d.className="hb";d.dataset.pid=id;Object.assign(d.style,{left:x+"px",top:y+"px",width:w+"px"});
+ d.innerHTML=`<span class="lab">${LABEL[id]||id}</span><span class="val"></span><div class="sl"><b></b></div>`;parent.appendChild(d);
+ const sl=d.querySelector(".sl"),b=d.querySelector("b"),val=d.querySelector(".val");
+ const setX=e=>{const r=sl.getBoundingClientRect();setN(id,(e.clientX-r.left)/r.width);upd()};
+ sl.addEventListener("pointerdown",e=>{if(e.button!==0)return;sl.setPointerCapture(e.pointerId);dragId=id;send({t:"begin",id});setX(e)});
+ sl.addEventListener("pointermove",e=>{if(sl.hasPointerCapture(e.pointerId))setX(e)});
+ const end=()=>{if(dragId===id){dragId=null;send({t:"end",id})}};sl.addEventListener("pointerup",end);sl.addEventListener("pointercancel",end);
+ sl.addEventListener("dblclick",()=>{gesture(id,()=>setN(id,PR[id].def));upd()});
+ d.addEventListener("pointerenter",()=>setKb(id,d));d.addEventListener("pointerleave",()=>clearKb(d));
+ const upd=()=>{const n=PR[id]?PR[id].n:0;b.style.width=(n*100).toFixed(1)+"%";val.textContent=Math.round(n*100)+"%"};
+ ups.push(ch=>{if(ch===id||ch==="*")upd()});upd();return d}
 function chainSel(parent,x,y){const d=document.createElement("div");d.className="chainsel";d.style.left=x+"px";d.style.top=y+"px";
  d.innerHTML=`<div class="lcdl" style="top:-13px;left:2px">Chain order</div><div class="lcd" data-pid="order" style="min-width:214px;width:214px"><button aria-label="Previous">◀</button><span class="dd"></span><button aria-label="Next">▶</button></div><button class="dice" data-pid="chainDice" aria-label="Random order">⚄</button>`;parent.appendChild(d);
  const sp=d.querySelector("span"),[pv,nx]=d.querySelectorAll(".lcd button"),lcd=d.querySelector(".lcd");
@@ -336,12 +356,11 @@ function build(init){
  buildMods(R);chainSel(R,24,396);
  const A=plate(626,300,300,220,"Age","age");
  knob(A,"age",18,40);lcdSel(A,138,104,140,"ageBars","Length");
- const K=plate(626,528,300,224,"Low End & Key","key");
+ const K=plate(626,528,300,224,"Low End & Metal","key");
  lcdSel(K,24,66,120,"subLock","Sub lock");lcdSel(K,166,66,110,"key","Key");
- const kd=document.createElement("div");kd.className="lcdl";Object.assign(kd.style,{left:"24px",top:"118px",width:"252px",whiteSpace:"normal",lineHeight:"1.4",textTransform:"none",letterSpacing:".02em",fontFamily:"'Share Tech Mono'",fontSize:"11.5px",color:"#8a6a60"});
- kd.textContent="Sub lock: below this frequency the kick stays yours, clean and mono. Key: the note the plate and the pipe ring on.";K.appendChild(kd);
- const O=plate(934,300,274,452,"Output","out");
- knob(O,"mix",88,50);knob(O,"output",88,220);
+ hbar(K,24,112,252,"track");hbar(K,24,160,252,"spread");
+ const O=plate(934,300,274,452,"Finish","out");
+ knob(O,"punch",30,50);knob(O,"room",148,50);knob(O,"mix",30,240);knob(O,"output",148,240);
  const pn=document.getElementById("pName"),pl=document.getElementById("presetLcd");
  const pick=i=>{program=(i+PRESETS.length)%PRESETS.length;send({t:"preset",i:program});pn.textContent=(PRESETS[program]||"").toUpperCase()};
  document.getElementById("pPrev").onclick=()=>pick(program-1);document.getElementById("pNext").onclick=()=>pick(program+1);
@@ -437,7 +456,7 @@ function paintPlate(r){artLevel=r;const d=img.data,k=sm(0.6,1.0,r);
   d[i*4]=R;d[i*4+1]=G;d[i*4+2]=B;d[i*4+3]=a*255}
  lg.putImageData(img,0,0)}
 const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
-const ARTNAMES={rust:"RUST",age:"AGE",key:"LOW END & KEY",out:"OUTPUT"};let artCur="rust";
+const ARTNAMES={rust:"RUST",age:"AGE",key:"LOW END & METAL",out:"FINISH"};let artCur="rust";
 // ---- CRT: l'artwork passa in un monitor a tubo (come nei video promo): righe, aberrazione RGB, bagliore,
 // neve, barra che scorre, sfarfallio. Quando giri una manopola il segnale si "strappa" (come FORGE KICK).
 const mkC=(w,h)=>{const c=document.createElement("canvas");c.width=w;c.height=h;return c};
@@ -512,8 +531,8 @@ function demo(){
  F("rust","Rust",0,100,62);F("age","Age",0,100,0);C("ageBars","Age Length",["4 Bars","8 Bars","16 Bars","32 Bars","64 Bars"],2);
  C("key","Key",["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"],5);C("subLock","Sub Lock",["Off","60 Hz","90 Hz","120 Hz"],2);
  ["ox","co","cr","hollow","fold","bite","rattle"].forEach((m,i)=>{P.push({id:"on_"+m,name:m,type:"bool",min:0,max:1,v:i<3||i==5?1:0,n:i<3||i==5?1:0,def:0,text:""});F("amt_"+m,m,0,100,i==1?70:100)});
- F("order","Chain Order",0,5039,ordToIdx(fromKey("OHFBCTR")),"");F("mix","Mix",0,100,100);F("output","Output",-24,12,0,"0.0 dB");
- build({params:P,presets:["INFEED Rust","Light Oxide","Corroded","Crumbling","Full Chain","Hollow Pipe","Folded Steel","Rattle & Bite","Rust Build 16","Rust Build 32","Parallel Rust","Full Range","Clean","Reverse Rust","Crumble First","Bite Into Fold","Pipe Grinder"],program:0,version:"0.2.0"});
+ F("order","Chain Order",0,5039,ordToIdx(fromKey("OHFBCTR")),"");F("track","Pitch Track",0,100,60);F("spread","Spread",0,100,30);F("punch","Punch",0,100,0);F("room","Room",0,100,0);F("mix","Mix",0,100,100);F("output","Output",-24,12,0,"0.0 dB");
+ build({params:P,presets:["INFEED Rust","Light Oxide","Corroded","Crumbling","Full Chain","Hollow Pipe","Folded Steel","Rattle & Bite","Rust Build 16","Rust Build 32","Parallel Rust","Full Range","Clean","Reverse Rust","Crumble First","Bite Into Fold","Pipe Grinder","Rust Room","Punch Keeper","Bent Bell"],program:0,version:"0.3.0"});
  let h=0;setInterval(()=>{const r=V("rust")/100,si=[],so=[];for(let i=0;i<300;i++){const e=0.8*Math.exp(-i/160);si.push(e);
    const crumb=r>0.6&&i>22&&Math.random()<(r-0.6)*1.2?0.1:1;so.push(Math.min(0.85,e*(1+r*0.6)*crumb*(1-r*0.25*Math.random())))}
   onTick({bpm:140,rust:r,hits:h++,si,so})},430)}

@@ -157,14 +157,15 @@ int main (int argc, char** argv)
         for (int m = 0; m < rust::kMods; ++m)
         {
             rust::Params p; p.rust = 0.8f; p.on.fill (false); p.on[(size_t) m] = true;
+            auto p0 = p; p0.mix = 0.0f; std::vector<float> Ld, Rd; render (e, p0, loop, Ld, Rd);   // stesso percorso, senza ruggine
             render (e, p, loop, L, R);
             writeWav (dir + "/modulo_" + nm[m] + ".wav", L, R);
             bool fin = true; double pk = 0;
             for (size_t i = 0; i < L.size(); ++i) { fin &= std::isfinite (L[i]) && std::isfinite (R[i]); pk = std::max (pk, (double) std::abs (L[i])); }
             const double db = 20 * std::log10 (rms (L, (size_t) (2 * bar), L.size()) / rms (loop.L, (size_t) (2 * bar), L.size()));
-            const double ch = maxDiff (L, loop.L, (size_t) (2 * bar), L.size());
-            std::printf ("     %-9s volume %+.1f dB, picco %.2f, cambiamento %.2f\n", nm[m], db, pk, ch);
-            check (fin && pk < 1.5 && std::abs (db) < 3.0 && ch > 0.02, std::string ("modulo ") + nm[m] + ": suona, volume stabile");
+            const double ch = 20 * std::log10 (std::sqrt ([&] { double d = 0; for (size_t i = (size_t) (2 * bar); i < L.size(); ++i) d += std::pow (L[i] - Ld[i], 2.0); return d; }()) / std::sqrt ([&] { double d = 0; for (size_t i = (size_t) (2 * bar); i < L.size(); ++i) d += std::pow (Ld[i], 2.0); return d; }()));
+            std::printf ("     %-9s volume %+.1f dB, picco %.2f, cambiamento rispetto al pulito %.1f dB\n", nm[m], db, pk, ch);
+            check (fin && pk < 1.5 && std::abs (db) < 3.0 && ch > -30.0, std::string ("modulo ") + nm[m] + ": cambia davvero il suono, volume stabile");
         }
         rust::Params p; p.rust = 0.9f; p.on.fill (true); render (e, p, loop, L, R);
         writeWav (dir + "/catena_completa.wav", L, R);
@@ -205,6 +206,127 @@ int main (int argc, char** argv)
         std::printf ("     24 ordini a caso: scarto di volume massimo %.1f dB\n", worst);
         check (ok, "ordini a caso: niente NaN, volume stabile");
     }
+    // 0.3: Punch, Room, Pitch track, Spread
+    {
+        rust::Params p; p.rust = 1.0f; p.on.fill (true);
+        // senza Sub Lock il "pulito" è esattamente l'ingresso (con Sub Lock c'è la rotazione di fase del crossover, come nel Mix)
+        auto p0 = p; p0.subLockHz = 0;
+        std::vector<float> L0, R0; render (e, p0, loop, L0, R0);
+        auto q = p0; q.punch = 1.0f; render (e, q, loop, L, R);
+        // attacco: primi 6 ms di ogni colpo (dopo 2 battute) confrontati con l'ingresso
+        auto attackCorr = [&] (const std::vector<float>& A)
+        {
+            double worst = 1.0;
+            for (auto on : loop.onsets)
+            {
+                if (on < (int64_t) (2 * bar)) continue;
+                const size_t a = (size_t) on, n = (size_t) (0.006 * SR);
+                double xy = 0, xx = 0, yy = 0;
+                for (size_t i = a; i < a + n; ++i) { xy += (double) A[i] * loop.L[i]; xx += (double) loop.L[i] * loop.L[i]; yy += (double) A[i] * A[i]; }
+                worst = std::min (worst, xy / std::sqrt (xx * yy + 1e-12));
+            }
+            return worst;
+        };
+        const double c0 = attackCorr (L0), c1 = attackCorr (L);
+        std::printf ("     Punch: correlazione attacco %.3f (Punch 0) -> %.3f (Punch 100)\n", c0, c1);
+        check (c1 > 0.97 && c1 >= c0, "Punch 100: l'attacco del kick resta pulito");
+        auto rm = p; rm.room = 1.0f; rm.rust = 0.8f; auto rm0 = rm; rm0.room = 0.0f;
+        std::vector<float> La, Ra; render (e, rm0, loop, La, Ra); render (e, rm, loop, L, R);
+        const double dbR = 20 * std::log10 (rms (L, (size_t) (2 * bar), L.size()) / rms (loop.L, (size_t) (2 * bar), L.size()));
+        double side = 0, mid = 0, side0 = 0; for (size_t i = (size_t) (2 * bar); i < L.size(); ++i) { side += std::pow (L[i] - R[i], 2.0); mid += std::pow (L[i] + R[i], 2.0); side0 += std::pow (La[i] - Ra[i], 2.0); }
+        const double dRoom = maxDiff (L, La, (size_t) (2 * bar), L.size());
+        std::printf ("     Room: differenza %.2f, volume %+.1f dB, stereo %.1f dB\n", dRoom, dbR, 10 * std::log10 (side / mid));
+        check (dRoom > 0.02 && std::abs (dbR) < 3.0 && side > 2.0 * side0, "Room: si sente, allarga lo stereo, il volume resta stabile");
+        // il sub (sotto 60 Hz) non cambia con la Room
+        auto lowp = [] (const std::vector<float>& a) { std::vector<double> y (a.size()); double s1 = 0, s2 = 0; const double c = 1 - std::exp (-2 * dsp::kPi * 50 / SR);
+            for (size_t i = 0; i < a.size(); ++i) { s1 += c * (a[i] - s1); s2 += c * (s1 - s2); y[i] = s2; } return y; };
+        const auto la = lowp (La), lb = lowp (L); double dd = 0, ee = 0;
+        for (size_t i = (size_t) (2 * bar); i < la.size(); ++i) { dd += (la[i] - lb[i]) * (la[i] - lb[i]); ee += la[i] * la[i]; }
+        std::printf ("     Room: sub cambiato di %.1f dB rispetto al sub\n", 10 * std::log10 (dd / ee + 1e-12));
+        check (10 * std::log10 (dd / ee + 1e-12) < -20, "Room: il sub resta asciutto");
+        bool ok = true; double worst = 0;
+        for (float tr : { 0.0f, 1.0f }) for (float sp : { 0.0f, 1.0f })
+        {
+            auto t = p; t.rust = 0.6f; t.track = tr; t.spread = sp; t.on.fill (false); t.on[rust::Oxidation] = t.on[rust::Hollow] = true;
+            render (e, t, loop, L, R);
+            bool fin = true; for (size_t i = 0; i < L.size(); ++i) fin &= std::isfinite (L[i]) && std::isfinite (R[i]);
+            const double db = 20 * std::log10 (rms (L, (size_t) (2 * bar), L.size()) / rms (loop.L, (size_t) (2 * bar), L.size()));
+            worst = std::max (worst, std::abs (db)); ok &= fin && std::abs (db) < 3.0;
+            if (tr > 0.5f && sp > 0.5f) writeWav (dir + "/metallo_track_spread.wav", L, R);
+        }
+        std::printf ("     Track/Spread: scarto di volume massimo %.1f dB\n", worst);
+        check (ok, "Pitch track e Spread: niente NaN, volume stabile");
+    }
+    // Pitch track: kick che scendono, poi kick fermi a 46 Hz con hat forti in mezzo
+    {
+        rust::Engine te; te.prepare (SR, 2); rust::Params p; p.rust = 0.5f; p.track = 1.0f;
+        const int beat = (int) (SR * 60 / BPM); const size_t N = (size_t) beat * 24;
+        std::vector<float> A (N, 0.0f), B; std::mt19937 rng (9); std::normal_distribution<double> nd (0, 1);
+        for (int b = 0; b < 24; ++b)
+        {
+            const bool sweep = b < 12; double ph = 0;
+            for (int i = 0; i < beat; ++i)
+            {
+                const double t = i / SR, f = sweep ? 46.0 + 250.0 * std::exp (-t * 35.0) : 46.0;
+                ph += 2 * dsp::kPi * f / SR; A[(size_t) (b * beat + i)] = (float) (0.8 * std::sin (ph) * std::exp (-t * 4));
+            }
+            for (int h = 1; h < 4; ++h) { const size_t at = (size_t) (b * beat + h * beat / 4); for (int i = 0; i < (int) (SR * 0.02); ++i) A[at + (size_t) i] += (float) (0.5 * nd (rng) * std::exp (-i / (SR * 0.004))); }
+        }
+        B = A;
+        double sweepPeak = 0, flatMax = 0, rest = 0;
+        for (size_t s = 0; s < N; s += 64)
+        {
+            te.setParams (p); float* io[2] = { A.data() + s, B.data() + s }; te.process (io, 2, (int) std::min<size_t> (64, N - s));
+            const size_t b = s / (size_t) beat, in = s % (size_t) beat;
+            if (b >= 4 && b < 12 && in < (size_t) (0.03 * SR)) sweepPeak = std::max (sweepPeak, te.pitchRatio());
+            if (b >= 16 && in > (size_t) (0.12 * SR)) flatMax = std::max (flatMax, te.pitchRatio());
+            rest = te.kickRestHz();
+        }
+        std::printf ("     Pitch track: picco sui kick che scendono %.2f, kick fermi %.2f, nota a riposo %.1f Hz\n", sweepPeak, flatMax, rest);
+        check (sweepPeak > 1.8 && flatMax < 1.06 && std::abs (rest - 46.0) < 3.0, "Pitch track: segue la caduta del kick e torna sulla Key, anche con hat forti");
+    }
+    // il tubo (Hollow) è intonato sulla Key (un'ottava sopra) a vari sample rate
+    {
+        bool ok = true;
+        for (double sr : { 44100.0, 48000.0, 96000.0 })
+            for (int key : { 0, 5, 11 })   // C, F, B
+            {
+                const double keyHz = 130.8128 * std::pow (2.0, key / 12.0), want = 2.0 * keyHz;
+                rust::Engine pe; pe.prepare (sr, 2);
+                rust::Params p; p.rust = 0.6f; p.on.fill (false); p.on[rust::Hollow] = true; p.track = 0; p.spread = 0; p.subLockHz = 0; p.keyHz = (float) keyHz; p.mix = 1;
+                const size_t N = (size_t) (sr * 6.0); std::vector<float> A (N, 0.0f), B (N, 0.0f);
+                std::mt19937 rng (3); std::normal_distribution<double> nd (0, 1);
+                for (size_t i = 0; i < N; ++i) A[i] = B[i] = (float) (0.2 * nd (rng));   // rumore: il tubo lo colora sulle sue armoniche
+                for (size_t s = 0; s < N; s += 256) { pe.setParams (p); float* io[2] = { A.data() + s, B.data() + s }; pe.process (io, 2, (int) std::min<size_t> (256, N - s)); }
+                // picco dello spettro medio (Welch: tanti pezzi da 0,25 s) vicino alla nota
+                double best = 0, bf = 0;
+                const size_t seg = (size_t) (sr * 0.25);
+                for (double f = want * 0.94; f < want * 1.06; f += want * 0.0004)
+                {
+                    double pw = 0;
+                    for (size_t a = N / 3; a + seg <= N; a += seg / 2)
+                    {
+                        double re = 0, im = 0;
+                        for (size_t i = 0; i < seg; ++i) { const double w = 0.5 - 0.5 * std::cos (2 * dsp::kPi * i / seg); const double ph = 2 * dsp::kPi * f * i / sr; re += A[a + i] * w * std::cos (ph); im += A[a + i] * w * std::sin (ph); }
+                        pw += re * re + im * im;
+                    }
+                    if (pw > best) { best = pw; bf = f; }
+                }
+                const double cents = 1200 * std::log2 (bf / want);
+                std::printf ("     tubo %5.0f Hz, key %2d: %+.1f cent\n", sr, key, cents);
+                ok &= std::abs (cents) < 12.0;
+            }
+        check (ok, "Hollow: il tubo è intonato sulla Key (entro 12 cent) a 44.1, 48 e 96 kHz");
+    }
+    // mono vero (un canale): niente NaN, il suono cambia, volume stabile
+    {
+        rust::Engine me; me.prepare (SR, 1); rust::Params p; p.rust = 0.8f; p.on.fill (true); p.room = 0.5f; p.spread = 1.0f;
+        std::vector<float> M = loop.L;
+        for (size_t s = 0; s < M.size(); s += 512) { p.bpm = (float) BPM; p.ppqValid = true; p.ppqAtBlock = s * BPM / 60.0 / SR; me.setParams (p); float* io[1] = { M.data() + s }; me.process (io, 1, (int) std::min<size_t> (512, M.size() - s)); }
+        bool fin = true; for (float v : M) fin &= std::isfinite (v);
+        const double db = 20 * std::log10 (rms (M, (size_t) (2 * bar), M.size()) / rms (loop.L, (size_t) (2 * bar), M.size()));
+        check (fin && std::abs (db) < 3.0 && maxDiff (M, loop.L, 0, M.size()) > 0.05, "mono (1 canale): funziona, volume stabile");
+    }
     // blocchi diversi, mono
     {
         rust::Params p; p.rust = 0.8f; std::vector<float> L2, R2;
@@ -217,7 +339,7 @@ int main (int argc, char** argv)
         bool ok = true; double pk = 0;
         for (int round = 0; round < 30; ++round)
         {
-            rust::Params p; p.rust = U (rng); p.age = U (rng); p.ageBars = 1 + (int) (U (rng) * 64); p.mix = U (rng); p.outDb = -12 + 24 * U (rng); p.keyHz = 30 + 900 * U (rng); p.subLockHz = U (rng) < 0.3 ? 0.0f : 60.0f + 60.0f * U (rng); for (auto& o : p.on) o = U (rng) < 0.6f; for (auto& a : p.amt) a = U (rng); p.order = rust::indexToOrder ((int) (U (rng) * rust::kNumOrders));
+            rust::Params p; p.rust = U (rng); p.age = U (rng); p.ageBars = 1 + (int) (U (rng) * 64); p.mix = U (rng); p.outDb = -12 + 24 * U (rng); p.keyHz = 30 + 900 * U (rng); p.subLockHz = U (rng) < 0.3 ? 0.0f : 60.0f + 60.0f * U (rng); for (auto& o : p.on) o = U (rng) < 0.6f; for (auto& a : p.amt) a = U (rng); p.order = rust::indexToOrder ((int) (U (rng) * rust::kNumOrders)); p.track = U (rng); p.spread = U (rng); p.punch = U (rng); p.room = U (rng);
             std::vector<float> A ((size_t) SR * 2), B ((size_t) SR * 2);
             for (size_t i = 0; i < A.size(); ++i) { A[i] = (U (rng) - 0.5f) * (round % 4 == 0 ? 8.0f : 1.0f); B[i] = A[i]; }
             if (round % 5 == 0) { A[500] = NAN; A[900] = INFINITY; }

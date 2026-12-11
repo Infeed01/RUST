@@ -27,6 +27,10 @@ struct Params
     std::array<float, kMods> amt { 1, 1, 1, 1, 1, 1, 1 };
     // ordine dei moduli nella catena (una permutazione di 0..6). Classic = Ox, Hollow, Fold, Bite, Corrosion, Rattle, Crumble
     std::array<int, kMods>   order { Oxidation, Hollow, Fold, Bite, Corrosion, Rattle, Crumble };
+    float  track      = 0.6f;     // 0..1: le parti intonate (lastra, tubo) seguono la caduta di pitch del kick
+    float  spread     = 0.3f;     // 0..1: metallo deformato, risonanze doppie leggermente scordate (anche in stereo)
+    float  punch      = 0.0f;     // 0..1: quanto attacco del kick resta pulito (prima della ruggine)
+    float  room       = 0.0f;     // 0..1: piccola stanza di metallo sulla parte arrugginita (il sub resta asciutto)
     float  subLockHz  = 90.0f;    // sotto questa frequenza il kick resta pulito, in fase e mono (0 = off)
     float  rust       = 0.0f;     // 0..1
     float  age        = 0.0f;     // 0..1: quanta ruggine in più arriva da sola lungo ageBars
@@ -84,6 +88,18 @@ public:
         det.prepare (sr);
         det.setSensitivity (0.5f);
         snapBin = std::max (1, (int) (sr * 0.001));
+        roomSize = 1; while (roomSize < (int) (0.0179 * 1.35 * sr) + 16) roomSize <<= 1;
+        roomMask = roomSize - 1;
+        for (auto& r : roomL) r.assign ((size_t) roomSize, 0.0f);
+        // coefficienti fissi che dipendono dal sample rate (stesso suono a 44.1, 48, 96, 192 kHz)
+        cTrack = 1.0 - std::exp (-2.0 * kPi * 220.0 / sr);
+        smRatio = std::exp (-1.0 / (sr * 0.004));
+        cRoomHp = 1.0 - std::exp (-2.0 * kPi * 200.0 / sr);
+        cRoomLp = 1.0 - std::exp (-2.0 * kPi * 6100.0 / sr);
+        cCombLp = 1.0 - std::exp (-2.0 * kPi * 4570.0 / sr);
+        smRoom = std::exp (-1.0 / (sr * 0.03));
+        decHeld = std::exp (-1.0 / (sr * 0.03));
+        pAtk = 1.0 - std::exp (-1.0 / (sr * 0.0005)); pRel = 1.0 - std::exp (-1.0 / (sr * 0.002));
         reset();
     }
 
@@ -100,6 +116,11 @@ public:
         lastKey = -1; lastSub = -1; ratPh = 0; pkRest = pkFull = 0; apMix = 0;
         snapPos = -1;
         fresh = true; pkIn = pkOut = 0;
+        sinceTrig = 1 << 30; pt = PitchTrack {}; ratioSm = 1; coefCount = 0; lastSpread = -1; lastTrackMult = -1;
+        for (auto& ch : chs) ch.combW = 0;
+        for (auto& rm : roomL) std::fill (rm.begin(), rm.end(), 0.0f);
+        roomW = 0; for (auto& d : roomLp) d = 0; for (int i = 0; i < 2; ++i) roomHpL[i] = roomHpR[i] = 0;
+        roomAmtSm = 0; pWsm = 0; prevPeakRatio = heldRatio = hitPeakRatio = 1;
     }
 
     void setParams (const Params& np)
@@ -109,6 +130,8 @@ public:
         p.age = std::clamp (p.age, 0.0f, 1.0f);
         p.bpm = std::clamp (p.bpm, 30.0f, 400.0f);
         p.ageBars = std::clamp (p.ageBars, 1, 256);
+        p.track = std::clamp (p.track, 0.0f, 1.0f); p.spread = std::clamp (p.spread, 0.0f, 1.0f);
+        p.punch = std::clamp (p.punch, 0.0f, 1.0f); p.room = std::clamp (p.room, 0.0f, 1.0f);
         bool seen[kMods] {}; bool ok = true;
         for (int m : p.order) { if (m < 0 || m >= kMods || seen[m]) { ok = false; break; } seen[m] = true; }
         if (! ok) p.order = Params {}.order;
@@ -165,7 +188,11 @@ public:
             }
             env = peak + (peak > env ? envA : envR) * (env - peak);
             if (sinceHit < (1 << 30)) ++sinceHit;
-            if (det.process (mono / c, peak) && pending < 0) { pending = confirmS; pendingMax = 0; }
+            if (sinceTrig < (1 << 30)) ++sinceTrig;
+            const bool trig = det.process (mono / c, peak);
+            if (trig) sinceTrig = 0;
+            if (trig && pending < 0) { pending = confirmS; pendingMax = 0; }
+            trackPitch (mono / c);
             if (pending >= 0)
             {
                 pendingMax = std::max (pendingMax, det.lastFull);
@@ -173,12 +200,14 @@ public:
                 {
                     pending = -1;
                     if (pendingMax >= 0.3 * hitRef) { hitRef = std::max (hitRef, pendingMax); onHit(); }
-                    else det.since = det.refractory + 1;
+                    else { det.since = det.refractory + 1; sinceTrig = 1 << 30; }   // non era un kick: Punch si rilascia
                 }
             }
             hitRef *= hitRefDecay;
             const double guard = smoothstep (0.6 * punchS, punchS, (double) sinceHit);
 
+
+            if (--coefCount <= 0) { coefCount = 16; updateTuned(); }
 
             // pesi dei moduli: dove entra ciascuno lungo la manopola × acceso/spento × quantità
             auto W = [&] (Mod m, double lo, double hi) { return p.on[(size_t) m] ? smoothstep (lo, hi, r) * p.amt[(size_t) m] : 0.0; };
@@ -245,9 +274,11 @@ public:
                     case Hollow:      // HOLLOW: un tubo arrugginito, pettine accordato sulla Key (un'ottava sopra), con smorzamento nel giro
                     if (wHol > 0)
                     {
-                        const double rd = s_.combRead (combDelay);
-                        s_.combLp += 0.45 * (rd - s_.combLp);
-                        const double v = s + holFb * s_.combLp;
+                        const double rd = s_.combRead (combNow[ch]);
+                        s_.combLp += cCombLp * (rd - s_.combLp);
+                        // due allpass nel giro: le armoniche si stirano (tubo di metallo rigido, non una corda)
+                        const double a1 = s_.disp1.run (s_.combLp, dispA), a2 = s_.disp2.run (a1, dispA);
+                        const double v = s + holFb * a2;
                         s_.combWrite (v);
                         s += std::min (1.0, wHol) * (v * (1.0 - holFb) * 1.8 - s) * 0.8;
                     }
@@ -332,6 +363,17 @@ public:
                             s_.modes[(size_t) m].run (ex, resG[ch][m], resK[ch][m]);
                             sum += modeGain[m] * s_.modes[(size_t) m].bp * resK[ch][m];
                         }
+                        {
+                            // il gemello scordato gira sempre, così aprire Spread non fa scalini
+                            double sum2 = 0;
+                            for (int m = 0; m < kModes; ++m)
+                            {
+                                s_.modes2[(size_t) m].run (ex, resG2[ch][m], resK2[ch][m]);
+                                sum2 += modeGain[m] * s_.modes2[(size_t) m].bp * resK2[ch][m];
+                            }
+                            const double sw = std::min (1.0, 5.0 * (double) p.spread);
+                            sum = sum * (1.0 - 0.4 * sw) + sum2 * 0.6 * sw;
+                        }
                         s += s_.resSat.run (sum * 140.0) * (0.06 + 0.1 * co) * o;
                     }
                 }
@@ -339,6 +381,22 @@ public:
                 wet[ch] = s;
             }
             pkRest = std::max (restPk, pkRest * pkRel);
+
+            // ---- ROOM: una piccola stanza di metallo sulla parte arrugginita (sotto i 200 Hz niente: il sub resta asciutto)
+            if (active && p.room > 0.001f)
+            {
+                if (! roomWasOn) { for (auto& rm : roomL) std::fill (rm.begin(), rm.end(), 0.0f); for (auto& d : roomLp) d = 0; for (int i = 0; i < 2; ++i) roomHpL[i] = roomHpR[i] = 0; roomAmtSm = 0; roomWasOn = true; }
+                const double amtT = p.room * (0.35 + 0.65 * smoothstep (0.1, 0.8, r));
+                roomAmtSm = amtT + smRoom * (roomAmtSm - amtT);
+                const double amt = roomAmtSm;
+                double inL = wet[0], inR = c > 1 ? wet[1] : wet[0];
+                for (int i = 0; i < 2; ++i) { roomHpL[i] += cRoomHp * (inL - roomHpL[i]); inL -= roomHpL[i]; roomHpR[i] += cRoomHp * (inR - roomHpR[i]); inR -= roomHpR[i]; }
+                double oL = 0, oR = 0;
+                roomRun (inL * 0.35, inR * 0.35, 0.7 + 0.6 * r, 0.25 + 0.65 * r, oL, oR);
+                if (c > 1) { wet[0] += amt * 1.6 * oL; wet[1] += amt * 1.6 * oR; }
+                else wet[0] += amt * 0.8 * (oL + oR);
+            }
+            else roomWasOn = false;
 
             // ---- volume stabile: la parte arrugginita segue energia e picchi della banda che arrugginisce (lento: niente pompaggio)
             double inE = 0, outE = 0, inP = 0, outP = 0, fullP = 0;
@@ -359,6 +417,16 @@ public:
             apMix = apT + apSm * (apMix - apT);
             if (! active && apMix < 1.0e-5) { apMix = 0; rmsIn = rmsOut = 0; pkOut = 0; gainSm = 1; }
             double outPk = 0, inPk = 0;
+            double pT = 0;
+            if (p.punch > 0.0f && sinceTrig < (1 << 30))
+            {
+                const double P = (0.008 + 0.022 * p.punch) * sr;
+                pT = p.punch * (1.0 - smoothstep (0.55 * P, P, (double) sinceTrig));
+            }
+            // entra in 0,5 ms, esce in 2 ms: niente scalini
+            pWsm += (pT > pWsm ? pAtk : pRel) * (pT - pWsm);
+            if (pWsm < 1.0e-6) pWsm = 0;
+            const double pW = pWsm;
             for (int ch = 0; ch < c; ++ch)
             {
                 double fin = x[ch];
@@ -366,6 +434,7 @@ public:
                 {
                     const double dryAp = subOn ? sub[ch] + hi[ch] : x[ch];
                     double w = softCeil (wet[ch] * gainSm, std::max (0.02, pkIn * 1.12), 0.75);   // la ruggine non supera i suoi picchi
+                    if (pW > 0) w += pW * ((subOn ? hi[ch] : x[ch]) - w);                   // Punch: l'attacco resta pulito
                     if (subOn) w += subMono;                                                       // sub intatto e mono
                     w = softCeil (w, std::max (0.02, pkFull * 1.25), 0.9);                         // tetto sul totale, solo sui picchi
                     const double band = dryAp + mixSm * (w - dryAp);
@@ -385,21 +454,26 @@ public:
 
     // ---- per l'interfaccia
     float currentRust() const noexcept { return rustShown.load(); }
+    double pitchRatio() const noexcept { return ratioSm; }      // per i test: di quanto lastra e tubo stanno sopra la Key
+    double kickRestHz() const noexcept { return pt.fSet; }      // per i test: la nota a riposo del kick
     int64_t totalHits() const noexcept { return hits; }
     std::array<std::atomic<float>, kSnapBins> snapIn {}, snapOut {};   // l'ultimo colpo completo: ingresso e uscita
     std::atomic<int> snapSeq { 0 };
 
 private:
-    static constexpr int kModes = 5;
-    static constexpr double modeRatio[kModes] = { 1.0, 2.32, 4.25, 6.63, 9.38 };   // lastra (inarmonica)
-    static constexpr double modeGain[kModes] = { 1.0, 0.7, 0.45, 0.3, 0.2 };
+    // lastra/campana arrugginita: parziali come una campana vera (inarmoniche), con il "hum" e il "nominal" in tonalità
+    static constexpr int kModes = 9;
+    static constexpr double modeRatio[kModes] = { 0.5, 1.0, 1.183, 1.506, 2.0, 2.514, 2.662, 3.011, 4.166 };
+    static constexpr double modeGain[kModes]  = { 0.55, 1.0, 0.62, 0.45, 0.7, 0.32, 0.26, 0.22, 0.14 };
+    static constexpr double modeT60[kModes]   = { 0.55, 0.42, 0.30, 0.26, 0.24, 0.16, 0.14, 0.11, 0.08 };
 
     struct Channel
     {
         TanhAA oxSat, coSat, resSat;
         ClipAA coClip;
         Svf oxLp;
-        std::array<Svf, kModes> modes;
+        std::array<Svf, kModes> modes, modes2;
+        struct Ap1 { double z = 0; double run (double x, double a) noexcept { const double y = a * x + z; z = x - a * y; return y; } } disp1, disp2;
         double gritLp = 0, nzLp = 0, resHp = 0;
         double holeLeft = 0, holeLen = 1, holeDepth = 0;
         int holdCount = 0;
@@ -408,17 +482,17 @@ private:
         Biquad sub1, sub2, hp1, hp2;
         // Hollow: linea del pettine
         std::array<float, 4096> comb {};
-        int combW = 0;
+        uint32_t combW = 0;
         double combLp = 0;
         double combRead (double d) const noexcept
         {
             const double pos = (double) combW - d;
-            const int i0 = (int) std::floor (pos);
+            const int64_t i0 = (int64_t) std::floor (pos);
             const double f = pos - i0;
             const float a = comb[(size_t) (i0 & 4095)], b = comb[(size_t) ((i0 + 1) & 4095)];
             return a + f * (b - a);
         }
-        void combWrite (double v) noexcept { comb[(size_t) (combW & 4095)] = (float) v; ++combW; }
+        void combWrite (double v) noexcept { comb[(size_t) (combW & 4095u)] = (float) v; ++combW; }
         // Fold, Bite, Rattle
         struct SinFold   // wavefolder a seno con ADAA: y = sin(a x)
         {
@@ -471,6 +545,9 @@ private:
         hitVar.bits = vary (0.4, 1.0);
         hitVar.fragBias = vary (-0.15, 0.15);
         hitVar.rattleHz = vary (280.0, 650.0);
+        // lastra e tubo: partono dal picco di pitch del kick precedente (la misura vera arriva dopo un paio di periodi)
+        if (hitPeakRatio > 1.0) prevPeakRatio = hitPeakRatio;
+        heldRatio = std::max (heldRatio, prevPeakRatio); hitPeakRatio = 1.0;
         // il punch torna pulito: il frammento in corso si chiude subito
         startFragPass();
         snapPos = 0;
@@ -539,20 +616,109 @@ private:
         return ((c3 * f + c2) * f + c1) * f + x0;
     }
 
+    // segue la frequenza del kick (passaggi per lo zero della parte bassa): serve a far scendere lastra e tubo insieme al kick
+    void trackPitch (double x) noexcept
+    {
+        pt.lp1 += cTrack * (x - pt.lp1); pt.lp2 += cTrack * (pt.lp1 - pt.lp2);
+        const double y = pt.lp2, th = 0.02 * std::max (env, 0.05);
+        pt.sinceCross += 1.0;
+        const int sg = y > th ? 1 : (y < -th ? -1 : pt.sign);
+        if (sg > 0 && pt.sign < 0)
+        {
+            const double f = sr / std::max (1.0, pt.sinceCross);
+            pt.sinceCross = 0;
+            const bool firstAfterTrig = pt.crossSinceTrig++ == 0;   // il primo periodo dopo un colpo è a cavallo dell'attacco: non vale
+            if (f > 25.0 && f < 500.0 && ! firstAfterTrig)
+            {
+                pt.fInst = pt.fInst <= 0 ? f : pt.fInst + 0.6 * (f - pt.fInst);
+                // la nota "a riposo" del kick: la frequenza stabile più bassa. Scende solo dopo 3 letture che vanno d'accordo, risale piano
+                pt.agree = std::abs (f - pt.cand) < 0.06 * pt.cand ? pt.agree + 1 : 0;
+                pt.cand = f;
+                if (pt.fSet <= 0) { if (pt.agree >= 2) pt.fSet = f; }
+                else if (f < pt.fSet) { if (pt.agree >= 2) pt.fSet += 0.3 * (f - pt.fSet); }
+                else pt.fSet += 0.004 * (f - pt.fSet);
+            }
+        }
+        if (pt.sinceCross > 0.06 * sr) pt.fInst = 0;   // niente onda bassa: niente pitch
+        pt.sign = sg;
+        const int since = std::min (sinceHit, sinceTrig);
+        double meas = 1.0;
+        if (pt.fInst > 0 && pt.fSet > 0 && since < (int) (0.45 * sr)) meas = std::clamp (pt.fInst / pt.fSet, 1.0, 3.0);
+        if (sinceTrig == 0) pt.crossSinceTrig = 0;
+        // all'attacco la misura arriva tardi: parte dal picco del kick precedente (solo kick confermati, vedi onHit) e scende
+        if (sinceHit < (int) (0.06 * sr)) hitPeakRatio = std::max (hitPeakRatio, meas);
+        heldRatio = 1.0 + decHeld * (heldRatio - 1.0);
+        const double target = std::max (meas, heldRatio);
+        ratioSm = target + smRatio * (ratioSm - target);
+    }
+
+    // coefficienti di lastra e tubo: Key × caduta di pitch (Track) × scordatura (Spread)
+    void updateTuned() noexcept
+    {
+        const double mult = std::pow (ratioSm, (double) p.track);
+        spreadOn = p.spread > 0.001f;
+        if (std::abs (mult - lastTrackMult) < 1.0e-4 && std::abs ((double) p.spread - lastSpread) < 1.0e-6) return;
+        lastTrackMult = mult; lastSpread = p.spread;
+        const double cents = 28.0 * p.spread;
+        for (int ch = 0; ch < kMaxCh; ++ch)
+        {
+            // in mono il set principale resta intonato; in stereo L e R si scordano in direzioni opposte
+            const double side = nch == 1 ? 0.0 : (ch == 0 ? 1.0 : -1.0), side2 = nch == 1 ? 1.0 : side;
+            const double d1 = std::pow (2.0, side * cents * 0.25 / 1200.0), d2 = std::pow (2.0, -side2 * cents / 1200.0);
+            for (int m = 0; m < kModes; ++m)
+            {
+                const double f = std::min (plateBase * modeRatio[m] * mult * d1, sr * 0.42);
+                const double f2 = std::min (plateBase * modeRatio[m] * mult * d2 * (1.0 + 0.0021 * m), sr * 0.42);
+                resG[ch][m] = Svf::gFor (sr, f);   resK[ch][m] = std::max (6.9078 / (kPi * modeT60[m]) / f, 0.0008);
+                resG2[ch][m] = Svf::gFor (sr, f2); resK2[ch][m] = std::max (6.9078 / (kPi * modeT60[m] * 0.85) / f2, 0.0008);
+            }
+            // tubo: il giro deve durare un periodo della nota; tolgo il ritardo di fase dei due allpass e del passa basso
+            const double fp = std::min (pipeBase * mult * std::pow (2.0, side * cents * 0.5 / 1200.0), sr * 0.2);
+            combNow[ch] = std::clamp (sr / fp - loopPhaseDelay (fp), 8.0, 4000.0);
+        }
+    }
+    // ritardo di fase (campioni) di due allpass del primo ordine + il passa basso a un polo del giro, alla frequenza f
+    double loopPhaseDelay (double f) const noexcept
+    {
+        const double w = 2.0 * kPi * f / sr;
+        const double phiAp = std::atan2 (-(1.0 - dispA * dispA) * std::sin (w), 2.0 * dispA + (1.0 + dispA * dispA) * std::cos (w));
+        const double b = 1.0 - cCombLp;
+        const double phiLp = -std::atan2 (b * std::sin (w), 1.0 - b * std::cos (w));
+        return -(2.0 * phiAp + phiLp) / w;
+    }
+
+    // Room: 4 linee con matrice di Hadamard, smorzamento nel giro; ritorna il bagnato stereo
+    void roomRun (double inL, double inR, double size, double t60, double& oL, double& oR) noexcept
+    {
+        static constexpr double baseMs[kRoomLines] = { 7.3, 11.1, 13.7, 17.9 };
+        double rd[kRoomLines];
+        for (int l = 0; l < kRoomLines; ++l)
+        {
+            const double d = std::clamp (baseMs[l] * 0.001 * sr * size, 4.0, (double) (roomSize - 4));
+            const double pos = (double) roomW - d; const int64_t i0 = (int64_t) std::floor (pos); const double f = pos - (double) i0;
+            const auto& b = roomL[(size_t) l];
+            const float a0 = b[(size_t) (i0 & roomMask)], a1 = b[(size_t) ((i0 + 1) & roomMask)];
+            const double v = a0 + f * (a1 - a0);
+            const double g = std::exp (-6.9078 * d / (sr * t60));
+            roomLp[l] += cRoomLp * (v - roomLp[l]);            // metallo: brillante ma senza fruscio
+            rd[l] = (0.7 * roomLp[l] + 0.3 * v) * g;
+        }
+        const double h0 = 0.5 * (rd[0] + rd[1] + rd[2] + rd[3]), h1 = 0.5 * (rd[0] - rd[1] + rd[2] - rd[3]);
+        const double h2 = 0.5 * (rd[0] + rd[1] - rd[2] - rd[3]), h3 = 0.5 * (rd[0] - rd[1] - rd[2] + rd[3]);
+        const double fb[kRoomLines] = { h0 + inL, h1 + inR, h2 + inL, h3 - inR };
+        for (int l = 0; l < kRoomLines; ++l) roomL[(size_t) l][(size_t) (roomW & (uint32_t) roomMask)] = (float) std::clamp (fb[l], -4.0, 4.0);
+        ++roomW;
+        oL = rd[0] + rd[2] * 0.7 - rd[1] * 0.3; oR = rd[1] + rd[3] * 0.7 - rd[2] * 0.3;
+    }
+
     void setResonator (double keyHz)
     {
         // nota della Key un'ottava sopra (la lamiera suona sopra il corpo del kick), modi alti che muoiono prima
-        const double base = keyHz * 2.0;
-        for (int ch = 0; ch < kMaxCh; ++ch)
-            for (int m = 0; m < kModes; ++m)
-            {
-                const double f = std::min (base * modeRatio[m] * (ch == 0 ? 1.0 : 1.004), sr * 0.42);
-                const double t60 = 0.32 / (1.0 + 0.7 * m);
-                resG[ch][m] = Svf::gFor (sr, f);
-                resK[ch][m] = std::max (6.9078 / (kPi * t60) / f, 0.0008);
-            }
+        plateBase = keyHz * 2.0;
+        pipeBase = keyHz * 2.0;   // tubo: un'ottava sopra la Key
         resHpC = 1.0 - std::exp (-2.0 * kPi * 300.0 / sr);
-        combDelay = std::clamp (sr / (keyHz * 2.0), 8.0, 4000.0);
+        lastTrackMult = -1;   // ricalcola subito i coefficienti
+        updateTuned();
         biteDcC = 1.0 - std::exp (-2.0 * kPi * 30.0 / sr);
         ratHpC = 1.0 - std::exp (-2.0 * kPi * 1200.0 / sr);
         ratLg = Svf::gFor (sr, 6000.0);
@@ -583,7 +749,21 @@ private:
     double resG[kMaxCh][kModes] {}, resK[kMaxCh][kModes] {}, resHpC = 0.04, gritC = 0.1;
     float lastKey = -1, lastSub = -1;
     double apMix = 0;
-    double combDelay = 200, biteDcC = 0.004, ratHpC = 0.15, ratLg = 0.4, ratPh = 0, pkRest = 0, pkFull = 0;
+    double pipeBase = 349.2, combNow[kMaxCh] { 200, 200 }, plateBase = 349.2, dispA = -0.62;
+    double resG2[kMaxCh][kModes] {}, resK2[kMaxCh][kModes] {};
+    bool spreadOn = false;
+    int sinceTrig = 1 << 30, coefCount = 0;
+    double ratioSm = 1, lastSpread = -1, lastTrackMult = -1;
+    struct PitchTrack { double lp1 = 0, lp2 = 0, lastCross = -1, sinceCross = 0, fInst = 0, fSet = 0, cand = 1; int sign = 0, agree = 0, crossSinceTrig = 0; };
+    PitchTrack pt;
+    // Room: FDN a 4 linee (Hadamard), corta e brillante, solo sulla banda che arrugginisce
+    static constexpr int kRoomLines = 4;
+    std::array<std::vector<float>, kRoomLines> roomL;
+    int roomSize = 4096, roomMask = 4095;
+    bool roomWasOn = false;
+    uint32_t roomW = 0; double roomLp[kRoomLines] {}, roomHpL[2] {}, roomHpR[2] {}, roomAmtSm = 0, pWsm = 0;
+    double cTrack = 0.03, smRatio = 0.99, cRoomHp = 0.03, cRoomLp = 0.55, cCombLp = 0.45, smRoom = 0.999, prevPeakRatio = 1, heldRatio = 1, hitPeakRatio = 1, decHeld = 0.999, pAtk = 0.04, pRel = 0.01;
+    double biteDcC = 0.004, ratHpC = 0.15, ratLg = 0.4, ratPh = 0, pkRest = 0, pkFull = 0;
     HitDetector det;
     int sinceHit = 1 << 30, pending = -1;
     double pendingMax = 0, hitRef = 0, env = 0;

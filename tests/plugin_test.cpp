@@ -113,6 +113,17 @@ int main()
         juce::MemoryBlock old; juce::AudioProcessor::copyXmlToBinary (*xml, old);
         RustProcessor c; setP (c, "order", 17); c.setStateInformation (old.getData(), (int) old.getSize());
         check ((int) v (c, "order") == rust::classicOrderIndex(), "progetti vecchi: l'ordine torna Classic");
+        // un progetto della 0.1/0.2 (stateVersion 1, senza i parametri nuovi): Track e Spread a 0, Punch e Room spenti
+        auto x2 = juce::AudioProcessor::getXmlFromBinary (before.getData(), (int) before.getSize());
+        x2->setAttribute ("stateVersion", 1);
+        for (auto id : { "track", "spread", "punch", "room" })
+            for (auto* c = x2->getFirstChildElement(); c != nullptr; c = c->getNextElement())
+                if (c->getStringAttribute ("id") == id) { x2->removeChildElement (c, true); break; }
+        juce::MemoryBlock mb2; juce::AudioProcessor::copyXmlToBinary (*x2, mb2);
+        RustProcessor d; d.setStateInformation (mb2.getData(), (int) mb2.getSize());
+        check (v (d, "track") < 0.01f && v (d, "spread") < 0.01f && v (d, "punch") < 0.01f && v (d, "room") < 0.01f, "progetti della 0.1/0.2: lastra e tubo restano fermi e non scordati");
+        RustProcessor fresh;
+        check (std::abs (v (fresh, "track") - 60) < 0.01f && std::abs (v (fresh, "spread") - 30) < 0.01f, "plugin nuovo: Track 60% e Spread 30%");
     }
     std::printf (fails == 0 ? "TUTTO OK\n" : "%d TEST FALLITI\n", fails);
     return fails == 0 ? 0 : 1;

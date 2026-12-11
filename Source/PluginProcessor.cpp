@@ -32,12 +32,16 @@ AudioProcessorValueTreeState::ParameterLayout RustProcessor::createLayout()
     p.push_back (std::make_unique<C> (ParameterID { "ageBars", 1 }, "Age Length", StringArray { "4 Bars", "8 Bars", "16 Bars", "32 Bars", "64 Bars" }, 2));
     p.push_back (std::make_unique<C> (ParameterID { "key", 1 }, "Key", StringArray { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 5));
     p.push_back (std::make_unique<C> (ParameterID { "subLock", 1 }, "Sub Lock", StringArray { "Off", "60 Hz", "90 Hz", "120 Hz" }, 2));
+    p.push_back (std::make_unique<F> (ParameterID { "track", 3 }, "Pitch Track", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 60.0f, pct));
+    p.push_back (std::make_unique<F> (ParameterID { "spread", 3 }, "Spread", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 30.0f, pct));
+    p.push_back (std::make_unique<F> (ParameterID { "punch", 3 }, "Punch", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, pct));
+    p.push_back (std::make_unique<F> (ParameterID { "room", 3 }, "Room", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, pct));
     for (int m = 0; m < rust::kMods; ++m)
     {
         p.push_back (std::make_unique<AudioParameterBool> (ParameterID { String ("on_") + kModIds[m], 1 }, String (kModNames[m]) + " On", m < 3));
         p.push_back (std::make_unique<F> (ParameterID { String ("amt_") + kModIds[m], 1 }, String (kModNames[m]) + " Amount", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pct));
     }
-    p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "order", 1 }, "Chain Order", 0, rust::kNumOrders - 1, rust::classicOrderIndex(),
+    p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "order", 2 }, "Chain Order", 0, rust::kNumOrders - 1, rust::classicOrderIndex(),
         AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return orderText (v); })
                                      .withValueFromStringFunction ([] (const String& t)
                                      {
@@ -72,6 +76,8 @@ RustProcessor::RustProcessor()
     pKey = apvts.getRawParameterValue ("key");   pMix = apvts.getRawParameterValue ("mix"); pOut = apvts.getRawParameterValue ("output");
     pSub = apvts.getRawParameterValue ("subLock");
     pOrder = apvts.getRawParameterValue ("order");
+    pTrack = apvts.getRawParameterValue ("track"); pSpread = apvts.getRawParameterValue ("spread");
+    pPunch = apvts.getRawParameterValue ("punch"); pRoom = apvts.getRawParameterValue ("room");
     for (int m = 0; m < rust::kMods; ++m)
     {
         pOn[(size_t) m] = apvts.getRawParameterValue (String ("on_") + kModIds[m]);
@@ -115,6 +121,8 @@ void RustProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
     p.keyHz = (float) (130.8128 * std::pow (2.0, (int) pKey->load() / 12.0));   // ottava 3 (F = 174.6 Hz), come BOUNCE
     p.subLockHz = kSubHz[jlimit (0, 3, (int) pSub->load())];
     for (int m = 0; m < rust::kMods; ++m) { p.on[(size_t) m] = pOn[(size_t) m]->load() > 0.5f; p.amt[(size_t) m] = pAmt[(size_t) m]->load() * 0.01f; }
+    p.track = pTrack->load() * 0.01f; p.spread = pSpread->load() * 0.01f;
+    p.punch = pPunch->load() * 0.01f; p.room = pRoom->load() * 0.01f;
     p.order = rust::indexToOrder ((int) std::lround (pOrder->load()));
     p.mix = pMix->load() * 0.01f;
     p.outDb = pOut->load();
@@ -125,7 +133,7 @@ void RustProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
 void RustProcessor::getStateInformation (MemoryBlock& destData)
 {
     auto state = apvts.copyState();
-    state.setProperty ("stateVersion", 1, nullptr);
+    state.setProperty ("stateVersion", 3, nullptr);
     state.setProperty ("preset", presetIndex.load(), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
 }
@@ -135,6 +143,7 @@ void RustProcessor::setStateInformation (const void* data, int sizeInBytes)
     auto xml = getXmlFromBinary (data, sizeInBytes);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
     auto tree = ValueTree::fromXml (*xml);
+    const int ver = (int) tree.getProperty ("stateVersion", 1);
     for (auto* prm : getParameters())
         if (auto* r = dynamic_cast<RangedAudioParameter*> (prm))
         {
@@ -145,7 +154,10 @@ void RustProcessor::setStateInformation (const void* data, int sizeInBytes)
             {
                 ValueTree pv ("PARAM");
                 pv.setProperty ("id", r->paramID, nullptr);
-                pv.setProperty ("value", r->convertFrom0to1 (r->getDefaultValue()), nullptr);
+                float val = r->convertFrom0to1 (r->getDefaultValue());
+                // progetti salvati prima della 0.3: lastra e tubo restano fermi sulla Key e non scordati, come allora
+                if (ver < 3 && (r->paramID == "track" || r->paramID == "spread")) val = 0.0f;
+                pv.setProperty ("value", val, nullptr);
                 tree.appendChild (pv, nullptr);
             }
         }
@@ -174,9 +186,15 @@ const std::vector<RustProcessor::Preset>& RustProcessor::factoryPresets()
         for (int i = 0; i < rust::kMods; ++i) for (int m = 0; m < rust::kMods; ++m) if (o[i] == key[m]) a[(size_t) i] = m;
         return (float) rust::orderToIndex (a);
     };
+    auto with = [] (V v, std::initializer_list<std::pair<const char*, float>> over)
+    {
+        for (auto& [id, val] : over) for (auto& kv : v) if (kv.first == id) kv.second = val;
+        return v;
+    };
     auto pr = [ord] (float rust, float age, float bars, float mix, const char* mods, float sub = 2, const char* order = "OHFBCTR")
     {
-        V v { { "rust", rust }, { "age", age }, { "ageBars", bars }, { "mix", mix }, { "output", 0 }, { "subLock", sub }, { "order", ord (order) } };
+        V v { { "rust", rust }, { "age", age }, { "ageBars", bars }, { "mix", mix }, { "output", 0 }, { "subLock", sub }, { "order", ord (order) },
+             { "track", 60 }, { "spread", 30 }, { "punch", 0 }, { "room", 0 } };
         for (int m = 0; m < rust::kMods; ++m)
         {
             v.push_back ({ String ("on_") + kModIds[m], mods[m] == '1' ? 1.0f : 0.0f });
@@ -202,7 +220,11 @@ const std::vector<RustProcessor::Preset>& RustProcessor::factoryPresets()
         { "Reverse Rust",  pr (62, 0, 2, 100, "1111111", 2, "RTCBFHO") },
         { "Crumble First", pr (70, 0, 2, 100, "1110110", 2, "RCOBFHT") },
         { "Bite Into Fold",pr (58, 0, 2, 100, "1100110", 2, "BFOCHTR") },
-        { "Pipe Grinder",  pr (55, 0, 2, 100, "1101101", 2, "CTHOFBR") } };
+        { "Pipe Grinder",  pr (55, 0, 2, 100, "1101101", 2, "CTHOFBR") },
+        // dalla 0.3: Punch, Room, Pitch Track, Spread
+        { "Rust Room",     with (pr (55, 0, 2, 100, "1111000"), { { "room", 45 }, { "spread", 55 } }) },
+        { "Punch Keeper",  with (pr (88, 0, 2, 100, "1110110"), { { "punch", 75 } }) },
+        { "Bent Bell",     with (pr (40, 0, 2, 100, "1101000"), { { "track", 100 }, { "spread", 80 }, { "room", 20 } }) } };
     return presets;
 }
 

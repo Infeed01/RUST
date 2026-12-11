@@ -21,7 +21,7 @@ public:
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.5; }   // la lamiera risuona ancora un po'
+    double getTailLengthSeconds() const override { return 1.5; }   // la lamiera e la Room risuonano ancora un po'
 
     struct Preset { juce::String name; std::vector<std::pair<juce::String, float>> values; };
     static const std::vector<Preset>& factoryPresets();
@@ -49,6 +49,7 @@ private:
     std::atomic<float>* pRust = nullptr; std::atomic<float>* pAge = nullptr; std::atomic<float>* pAgeBars = nullptr;
     std::atomic<float>* pKey = nullptr;  std::atomic<float>* pMix = nullptr; std::atomic<float>* pOut = nullptr;
     std::atomic<float>* pSub = nullptr; std::atomic<float>* pOrder = nullptr;
+    std::atomic<float>* pTrack = nullptr; std::atomic<float>* pSpread = nullptr; std::atomic<float>* pPunch = nullptr; std::atomic<float>* pRoom = nullptr;
     std::array<std::atomic<float>*, rust::kMods> pOn {}, pAmt {};
     rust::Engine engine;
     double lastBpm = 140.0;
